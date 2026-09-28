@@ -42,6 +42,8 @@ const RESERVED_TOKENS := 64
 
 var status: int = Status.CONNECTING
 var status_message := ""
+## The model backend. Defaults to Ollama; set it before this node enters the tree
+## to use another one (tests use MockProvider).
 var provider: Node
 ## Shared description of the world, added to every NPC's prompt.
 ## Loaded from the world/summary_path setting; games can also set it directly.
@@ -68,12 +70,13 @@ func _ready() -> void:
 	if not summary_path.is_empty() and FileAccess.file_exists(summary_path):
 		world_summary = FileAccess.get_file_as_string(summary_path).strip_edges()
 
-	var ollama := OllamaProvider.new()
-	ollama.endpoint = setting("npc_dialogue/ollama/endpoint")
-	ollama.model = setting("npc_dialogue/ollama/model")
-	ollama.keep_alive = setting("npc_dialogue/ollama/keep_alive")
-	ollama.timeout_sec = setting("npc_dialogue/ollama/timeout_sec")
-	provider = ollama
+	if provider == null:
+		var ollama := OllamaProvider.new()
+		ollama.endpoint = setting("npc_dialogue/ollama/endpoint")
+		ollama.model = setting("npc_dialogue/ollama/model")
+		ollama.keep_alive = setting("npc_dialogue/ollama/keep_alive")
+		ollama.timeout_sec = setting("npc_dialogue/ollama/timeout_sec")
+		provider = ollama
 	add_child(provider)
 	# Check the backend and load the model now, so the first reply isn't slow.
 	_pump()

@@ -105,6 +105,10 @@ static func _character_section(character: NPCCharacter, context: Dictionary) -> 
 		lines.append("\nTHE WORLD\n" + world.strip_edges())
 
 	lines.append("\nWHO YOU ARE")
+	if not character.context_notes.is_empty():
+		lines.append("About you and your world:")
+		for note in character.context_notes:
+			lines.append("- " + note.strip_edges())
 	if not character.background.strip_edges().is_empty():
 		lines.append("Background: " + character.background.strip_edges())
 	lines.append("Personality: " + character.personality)

@@ -7,6 +7,9 @@ extends Resource
 @export var display_name := ""
 ## Who they are, finishing the sentence "You are <name>, ...". E.g. "the blacksmith of Eastwatch".
 @export var role := ""
+## Extra context about the NPC and the world they live in. JSON key "context":
+## either one string or a list of strings, so facts can be added one at a time.
+@export var context_notes: Array[String] = []
 ## Personal facts: family, history, daily life. Without these, models invent
 ## relatives and places when asked personal questions.
 @export_multiline var background := ""
@@ -39,7 +42,11 @@ static func from_json(path: String) -> NPCCharacter:
 	if not FileAccess.file_exists(path):
 		push_error("Character sheet not found: %s" % path)
 		return null
-	var data: Variant = JSON.parse_string(FileAccess.get_file_as_string(path))
+	var json := JSON.new()
+	if json.parse(FileAccess.get_file_as_string(path)) != OK:
+		push_error("Character sheet isn't a valid JSON object: %s (line %d: %s)" % [path, json.get_error_line(), json.get_error_message()])
+		return null
+	var data: Variant = json.data
 	if not data is Dictionary:
 		push_error("Character sheet isn't a valid JSON object: %s" % path)
 		return null
@@ -52,6 +59,10 @@ static func from_json(path: String) -> NPCCharacter:
 	c.id = StringName(data.get("id", path.get_file().get_basename()))
 	c.display_name = data.name
 	c.role = data.role
+	var notes: Variant = data.get("context", [])
+	if notes is String:
+		notes = [] if notes.strip_edges().is_empty() else [notes]
+	c.context_notes.assign(notes)
 	c.background = data.get("background", "")
 	c.personality = data.personality
 	c.speech_style = data.speech_style

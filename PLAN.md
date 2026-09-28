@@ -66,6 +66,7 @@ demo/
 {
   "name": "Mira",
   "role": "blacksmith in Eastwatch",
+  "context": ["You forge weapons and sell them to travelers."],
   "background": "Took over the forge from her father. Only family is a younger brother, Tam.",
   "personality": "gruff, dry humor, secretly kind",
   "speech_style": "short sentences, no modern slang",
@@ -84,6 +85,7 @@ demo/
 - **`knowledge_of_story_progression`** entries go into the prompt once the game calls `NPCDialogue.complete_quest("<after_quest>")`. Every NPC picks up their own version of the event on their next reply, and this section is never dropped for space. Save `get_completed_quests()` with the game and restore it with `set_completed_quests()`. Write the facts as "the person you are talking to", not "the traveler", or NPCs talk about the player in the third person.
 - **`never_reveal`** topics are **never** put in the prompt. Only the validator uses them.
 - **`example_lines`** keep a small model in voice better than any adjective does. Keep them **free of facts**: the model repeats anything in them as true.
+- **`context`** is a growing list of facts about the NPC and their world (one string also works). It appears under WHO YOU ARE as "About you and your world". Add to it as the game is built.
 - **`background`** gives personal facts (family, history). Without it, the model invents relatives when asked personal questions.
 
 ### Lore entry
@@ -173,7 +175,8 @@ Each phase ends with something playable. Don't start a phase until the previous 
 - [x] Story progression: per-NPC facts unlocked by `NPCDialogue.complete_quest()` (demo button: clear the bandit camp)
 - [x] Prompt probe (`tests/smoke/prompt_probe.gd`): 10 trick questions per NPC, printed for review
   - Tuning notes: facts in example lines leak into answers; "share vague rumors" invites invented rumors; a `background` field stops invented relatives. A 4B model still adds small made-up details when it has no facts. Lore retrieval (Phase 4) and the validator (Phase 7) are the real fixes
-- [ ] GUT set up with `MockProvider`; unit tests for prompt assembly and truncation
+- [x] GUT set up with `MockProvider`; unit tests for prompt assembly and truncation
+  - GUT 9.7.1 in `addons/gut/`; 37 tests in `tests/unit/` (prompt builder, character sheets, NPCDialogue on the mock). Run from the repo root: `godot --headless --path interactive-npc -s addons/gut/gut_cmdln.gd`
 - [ ] **Done when:** both NPCs sound distinct, the overlay shows prompts, and the unit tests pass
 
 ### Phase 3 — Structured output & eval harness (week 3)

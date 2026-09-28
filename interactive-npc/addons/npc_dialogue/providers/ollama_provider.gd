@@ -7,13 +7,16 @@ var model := ""
 ## How long Ollama keeps the model loaded after the last request.
 var keep_alive := "30m"
 var timeout_sec := 30.0
+## Separate, short timeout for the health check, so "Ollama isn't running" shows
+## up quickly instead of after the full reply timeout.
+var health_timeout_sec := 5.0
 
 var _active: HTTPRequest
 var _cancelled := false
 
 
 func health_check() -> Dictionary:
-	var res: Dictionary = await _request(HTTPClient.METHOD_GET, "/api/tags")
+	var res: Dictionary = await _request(HTTPClient.METHOD_GET, "/api/tags", null, health_timeout_sec)
 	if not res.ok:
 		return res
 	for m in res.data.get("models", []):
@@ -71,9 +74,9 @@ func cancel() -> void:
 
 
 ## Sends one HTTP request and returns {ok, error, data} with the parsed JSON body.
-func _request(method: int, path: String, body: Variant = null) -> Dictionary:
+func _request(method: int, path: String, body: Variant = null, timeout := timeout_sec) -> Dictionary:
 	var http := HTTPRequest.new()
-	http.timeout = timeout_sec
+	http.timeout = timeout
 	add_child(http)
 	_active = http
 	_cancelled = false
@@ -93,8 +96,10 @@ func _request(method: int, path: String, body: Variant = null) -> Dictionary:
 
 	var result: int = response[0]
 	var code: int = response[1]
+	if result == HTTPRequest.RESULT_TIMEOUT and path == "/api/tags":
+		return _fail("Can't reach Ollama at %s. Is Ollama running?" % endpoint)
 	if result == HTTPRequest.RESULT_TIMEOUT:
-		return _fail("Ollama didn't answer within %d seconds." % timeout_sec)
+		return _fail("Ollama didn't answer within %d seconds." % timeout)
 	if result != HTTPRequest.RESULT_SUCCESS:
 		return _fail("Can't reach Ollama at %s. Is Ollama running?" % endpoint)
 
