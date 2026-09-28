@@ -21,6 +21,10 @@ extends Resource
 ## Each entry: {"text": String, "min_trust": int}. Added to the prompt only once
 ## the player's trust reaches min_trust.
 @export var secrets: Array[Dictionary] = []
+## What this NPC knows about the story so far. Each entry:
+## {"text": String, "after_quest": String}. Added to the prompt once the game marks
+## that quest complete with NPCDialogue.complete_quest(). JSON key: "knowledge_of_story_progression".
+@export var story_progression: Array[Dictionary] = []
 ## Each entry: {"topic": String, "keywords": Array}. Never put in the prompt;
 ## only the validator (Phase 7) uses these.
 @export var never_reveal: Array[Dictionary] = []
@@ -55,6 +59,10 @@ static func from_json(path: String) -> NPCCharacter:
 	c.goals.assign(data.get("goals", []))
 	c.knows.assign(data.get("knows", []))
 	c.secrets.assign(data.get("secrets", []))
+	c.story_progression.assign(data.get("knowledge_of_story_progression", []))
+	for entry in c.story_progression:
+		if str(entry.get("text", "")).is_empty() or str(entry.get("after_quest", "")).is_empty():
+			push_warning("Character sheet %s: a story progression entry needs both \"text\" and \"after_quest\"." % path)
 	c.never_reveal.assign(data.get("never_reveal", []))
 	c.greeting_lines.assign(data.get("greeting_lines", []))
 	c.fallback_lines.assign(data.get("fallback_lines", []))

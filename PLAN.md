@@ -73,6 +73,7 @@ demo/
   "goals": ["pay off debt to the guild"],
   "knows": ["eastwatch", "smithing", "guild_politics"],
   "secrets": [{ "text": "her brother deserted the army", "min_trust": 7 }],
+  "knowledge_of_story_progression": [{ "text": "The person you are talking to cleared out the bandit camp.", "after_quest": "clear_bandits" }],
   "never_reveal": [{ "topic": "location_of_crown", "keywords": ["crown", "vault", "catacombs"] }],
   "greeting_lines": ["Hmph. What d'you need?"],
   "fallback_lines": ["Not now, I'm busy."],
@@ -80,6 +81,7 @@ demo/
 }
 ```
 - **`secrets`** go into the prompt only once the player's trust reaches `min_trust`.
+- **`knowledge_of_story_progression`** entries go into the prompt once the game calls `NPCDialogue.complete_quest("<after_quest>")`. Every NPC picks up their own version of the event on their next reply, and this section is never dropped for space. Save `get_completed_quests()` with the game and restore it with `set_completed_quests()`. Write the facts as "the person you are talking to", not "the traveler", or NPCs talk about the player in the third person.
 - **`never_reveal`** topics are **never** put in the prompt. Only the validator uses them.
 - **`example_lines`** keep a small model in voice better than any adjective does. Keep them **free of facts**: the model repeats anything in them as true.
 - **`background`** gives personal facts (family, history). Without it, the model invents relatives when asked personal questions.
@@ -168,6 +170,7 @@ Each phase ends with something playable. Don't start a phase until the previous 
 - [x] `prompt_builder.gd` with the token budget and truncation order
 - [x] Second NPC with a clearly different voice (Tobin, the innkeeper)
 - [x] Debug overlay (toggle key): full prompt, retrieved context, timings (F3)
+- [x] Story progression: per-NPC facts unlocked by `NPCDialogue.complete_quest()` (demo button: clear the bandit camp)
 - [x] Prompt probe (`tests/smoke/prompt_probe.gd`): 10 trick questions per NPC, printed for review
   - Tuning notes: facts in example lines leak into answers; "share vague rumors" invites invented rumors; a `background` field stops invented relatives. A 4B model still adds small made-up details when it has no facts. Lore retrieval (Phase 4) and the validator (Phase 7) are the real fixes
 - [ ] GUT set up with `MockProvider`; unit tests for prompt assembly and truncation

@@ -33,4 +33,19 @@ func _ready() -> void:
 	hint.offset_top = -45
 	add_child(hint)
 
+	# Stands in for the game finishing a quest. After pressing it, both NPCs know.
+	var quest_button := Button.new()
+	quest_button.text = "Story event: clear the bandit camp"
+	quest_button.set_anchors_preset(Control.PRESET_BOTTOM_RIGHT)
+	quest_button.offset_left = -300
+	quest_button.offset_top = -50
+	quest_button.offset_right = -40
+	quest_button.offset_bottom = -15
+	quest_button.pressed.connect(func():
+		NPCDialogue.complete_quest("clear_bandits")
+		quest_button.text = "Bandit camp cleared"
+		quest_button.disabled = true
+		tabs.get_current_tab_control().focus_input())
+	add_child(quest_button)
+
 	add_child(DebugOverlay.new())

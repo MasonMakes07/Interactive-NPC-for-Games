@@ -33,5 +33,11 @@
     "Not now. I'm busy.",
     "Ask me later. Iron's cooling."
   ],
-  "inventory_ref": "mira_shop"
+  "inventory_ref": "mira_shop",
+  "knowledge_of_story_progression": [
+    {
+      "text": "The person you are talking to cleared out the bandit camp on the east road. Traders are coming through again, and you've had more orders than in months.",
+      "after_quest": "clear_bandits"
+    }
+  ]
 }

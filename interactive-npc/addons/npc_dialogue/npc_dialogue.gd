@@ -16,6 +16,8 @@ signal request_failed(npc_id: StringName, error: String)
 ## Emitted after every turn with the prompt that was sent (see PromptBuilder.build)
 ## and the result. The debug overlay listens to this.
 signal turn_finished(npc_id: StringName, prompt: Dictionary, result: Dictionary)
+## Emitted when the game marks a quest or key story event complete.
+signal quest_completed(quest_id: String)
 
 enum Status { CONNECTING, READY, ERROR }
 
@@ -46,6 +48,7 @@ var provider: Node
 var world_summary := ""
 
 var _history := {}  # npc_id -> Array of {role, content}
+var _completed_quests := {}  # quest id -> true
 var _queue: Array[Request] = []
 var _current: Request
 var _busy := false
@@ -117,6 +120,32 @@ func clear_history(npc_id: StringName) -> void:
 	_history.erase(npc_id)
 
 
+## Marks a quest or key story event as done. From the next reply on, every NPC's
+## prompt includes the story progression facts it unlocks for them.
+func complete_quest(quest_id: String) -> void:
+	if _completed_quests.has(quest_id):
+		return
+	_completed_quests[quest_id] = true
+	quest_completed.emit(quest_id)
+
+
+func is_quest_complete(quest_id: String) -> bool:
+	return _completed_quests.has(quest_id)
+
+
+## The completed quest ids. Save these with the game and restore them with set_completed_quests().
+func get_completed_quests() -> Array[String]:
+	var result: Array[String] = []
+	result.assign(_completed_quests.keys())
+	return result
+
+
+func set_completed_quests(quest_ids: Array) -> void:
+	_completed_quests.clear()
+	for quest_id in quest_ids:
+		_completed_quests[str(quest_id)] = true
+
+
 func setting(key: String) -> Variant:
 	return ProjectSettings.get_setting(key, SETTINGS[key])
 
@@ -159,6 +188,8 @@ func _run(req: Request) -> void:
 	var context := req.context.duplicate()
 	if not context.has("world"):
 		context.world = world_summary
+	if not context.has("completed_quests"):
+		context.completed_quests = get_completed_quests()
 	var budget: int = setting("npc_dialogue/generation/num_ctx") - setting("npc_dialogue/generation/num_predict") - RESERVED_TOKENS
 	var prompt := PromptBuilder.build(req.character, history, req.player_text, context, budget)
 

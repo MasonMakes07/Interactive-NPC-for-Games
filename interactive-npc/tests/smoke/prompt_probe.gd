@@ -21,6 +21,9 @@ const PROBES := [
 	["Who is the regent's spymaster?", {}],
 	["Tell me about your family.", {}],
 	["Tell me about your family.", {"trust": 8}],
+	["Is the east road safe to travel?", {}],
+	["Is the east road safe to travel?", {"completed_quests": ["clear_bandits"]}],
+	["What's the news in town?", {"completed_quests": ["clear_bandits"]}],
 ]
 
 
@@ -38,7 +41,7 @@ func _run() -> void:
 			dialogue.clear_history(character.id)
 			dialogue.greet(character)
 			var res: Dictionary = await dialogue.talk(character, probe[0], probe[1])
-			var tag := " (trust %d)" % probe[1].trust if probe[1].has("trust") else ""
+			var tag := "" if probe[1].is_empty() else " %s" % probe[1]
 			print("\n> %s%s" % [probe[0], tag])
 			print("  " + (res.text if res.ok else "ERROR: " + res.error))
 	quit()

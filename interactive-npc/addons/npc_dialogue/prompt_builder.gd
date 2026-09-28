@@ -17,6 +17,7 @@ const MESSAGE_OVERHEAD := 4
 ## Context keys, all optional:
 ##   world: String           shared world summary
 ##   trust: int              player's trust (0-10); unlocks secrets whose min_trust <= trust
+##   completed_quests: Array quest ids the player has finished; unlocks story progression facts
 ##   game_state: Dictionary  live facts, e.g. {"time_of_day": "evening"}
 ##   lore: Array             retrieved facts, most relevant first
 ##   memories: Array         retrieved memories, most relevant first
@@ -83,6 +84,18 @@ static func unlocked_secrets(character: NPCCharacter, trust: int) -> Array[Strin
 	return result
 
 
+## Story facts unlocked by the quests completed so far, in the order the sheet lists them.
+static func unlocked_story(character: NPCCharacter, completed_quests: Array) -> Array[String]:
+	var done := {}
+	for quest in completed_quests:
+		done[str(quest)] = true
+	var result: Array[String] = []
+	for entry in character.story_progression:
+		if done.has(str(entry.get("after_quest", ""))):
+			result.append(entry.get("text", ""))
+	return result
+
+
 static func _character_section(character: NPCCharacter, context: Dictionary) -> String:
 	var npc := character.display_name
 	var lines: Array[String] = ["You are %s, %s." % [npc, character.role]]
@@ -106,6 +119,13 @@ static func _character_section(character: NPCCharacter, context: Dictionary) -> 
 	var secrets := unlocked_secrets(character, int(context.get("trust", 0)))
 	if not secrets.is_empty():
 		lines.append("You have come to trust this traveler. If it comes up, you may tell them: " + " ".join(secrets))
+
+	# Story progress is never dropped for space: an NPC that forgets a key event breaks the story.
+	var story := unlocked_story(character, context.get("completed_quests", []))
+	if not story.is_empty():
+		lines.append("\nWHAT HAS HAPPENED RECENTLY")
+		for fact in story:
+			lines.append("- " + fact)
 
 	if not character.example_lines.is_empty():
 		lines.append("\nYOUR VOICE\nA guide to your tone and rhythm only. Don't reuse these lines; answer what the traveler actually said:")
