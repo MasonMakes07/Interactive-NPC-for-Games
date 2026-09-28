@@ -66,6 +66,7 @@ demo/
 {
   "name": "Mira",
   "role": "blacksmith in Eastwatch",
+  "background": "Took over the forge from her father. Only family is a younger brother, Tam.",
   "personality": "gruff, dry humor, secretly kind",
   "speech_style": "short sentences, no modern slang",
   "example_lines": ["Forge doesn't care about your troubles. Neither do I.", "..."],
@@ -80,7 +81,8 @@ demo/
 ```
 - **`secrets`** go into the prompt only once the player's trust reaches `min_trust`.
 - **`never_reveal`** topics are **never** put in the prompt. Only the validator uses them.
-- **`example_lines`** keep a small model in voice better than any adjective does.
+- **`example_lines`** keep a small model in voice better than any adjective does. Keep them **free of facts**: the model repeats anything in them as true.
+- **`background`** gives personal facts (family, history). Without it, the model invents relatives when asked personal questions.
 
 ### Lore entry
 ```json
@@ -139,7 +141,7 @@ Each phase ends with something playable. Don't start a phase until the previous 
 
 ### Phase 0 — Setup & research (2–3 days)
 - [x] Install Godot 4.7.2 and Ollama
-- [ ] Pull a small instruct model and an embedding model
+- [x] Pull a small instruct model and an embedding model
 - [x] Hit `/api/chat` and `/api/embed` with curl
 - [ ] Spend about an hour studying NobodyWho (a Godot llama.cpp plugin), LLM for Unity, Inworld, and Convai; decide whether to build or extend
 - [x] Create the Godot project: `interactive-npc/` (Godot 4.7, Forward+)
@@ -149,22 +151,25 @@ Each phase ends with something playable. Don't start a phase until the previous 
   - `qwen3:4b` ignored `"think":false`: most of the 570 tokens were reasoning, ending in a stray `</think>`. Use a non-thinking instruct model for NPCs (e.g. a `qwen3:4b-instruct` tag), and cap output with `num_predict` (~80) in Phase 1
 - [x] Switch to a non-thinking instruct model and re-check that replies contain no reasoning text
   - `qwen3:4b-instruct`: no reasoning text; 171 tokens in 1.98 s (86 tokens/s), prompt processing 0.08 s. Cold model load took 3.0 s, which the Phase 1 warm-up call will hide
-- [ ] **Done when:** curl returns a reply and the latency numbers are written down
+- [x] **Done when:** curl returns a reply and the latency numbers are written down
 
 ### Phase 1 — Talking NPC with a proper skeleton (week 1)
-- [ ] `LLMProvider` interface + `OllamaProvider` (HTTPRequest, timeout)
-- [ ] `NPCDialogue` autoload with a single-flight queue, cancellation, and signals
-- [ ] Health check + warm-up call
-- [ ] Project settings: endpoint, model, temperature, `num_ctx`, `num_predict`
-- [ ] Dialogue UI with a "thinking" indicator; input locked while generating
-- [ ] Mira on a hardcoded prompt with 6-turn short-term history
-- [ ] **Done when:** Mira replies in character, and a clear error appears if Ollama isn't running
+- [x] `LLMProvider` interface + `OllamaProvider` (HTTPRequest, timeout)
+- [x] `NPCDialogue` autoload with a single-flight queue, cancellation, and signals
+- [x] Health check + warm-up call
+- [x] Project settings: endpoint, model, temperature, `num_ctx`, `num_predict`
+- [x] Dialogue UI with a "thinking" indicator; input locked while generating
+- [x] Mira on a hardcoded prompt with 6-turn short-term history
+- [x] **Done when:** Mira replies in character, and a clear error appears if Ollama isn't running
+  - Headless check: `tests/smoke/phase1_smoke.gd` passes (reply in 0.6 s, history works, clear offline error). Chat box confirmed working in the demo scene
 
 ### Phase 2 — Character sheets, prompt builder, debug overlay, unit tests (week 2)
-- [ ] `NPCCharacter` Resource (fields above)
-- [ ] `prompt_builder.gd` with the token budget and truncation order
-- [ ] Second NPC with a clearly different voice
-- [ ] Debug overlay (toggle key): full prompt, retrieved context, timings
+- [x] `NPCCharacter` Resource (fields above), loaded from `data/characters/*.json`
+- [x] `prompt_builder.gd` with the token budget and truncation order
+- [x] Second NPC with a clearly different voice (Tobin, the innkeeper)
+- [x] Debug overlay (toggle key): full prompt, retrieved context, timings (F3)
+- [x] Prompt probe (`tests/smoke/prompt_probe.gd`): 10 trick questions per NPC, printed for review
+  - Tuning notes: facts in example lines leak into answers; "share vague rumors" invites invented rumors; a `background` field stops invented relatives. A 4B model still adds small made-up details when it has no facts. Lore retrieval (Phase 4) and the validator (Phase 7) are the real fixes
 - [ ] GUT set up with `MockProvider`; unit tests for prompt assembly and truncation
 - [ ] **Done when:** both NPCs sound distinct, the overlay shows prompts, and the unit tests pass
 

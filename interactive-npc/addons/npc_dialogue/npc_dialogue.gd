@@ -1,0 +1,211 @@
+extends Node
+## Autoload "NPCDialogue": the addon's entry point.
+## Queues chat requests (Ollama generates one reply at a time), keeps short-term
+## history per NPC, builds each prompt with PromptBuilder, and reports whether the
+## model backend is ready.
+##
+## Usage:
+##     var mira := NPCCharacter.from_json("res://data/characters/mira.json")
+##     var greeting := NPCDialogue.greet(mira)
+##     var res: Dictionary = await NPCDialogue.talk(mira, "Hello")
+##     if res.ok: print(res.text) else: print(res.error)
+
+signal status_changed(status: int, message: String)
+signal reply_received(npc_id: StringName, text: String)
+signal request_failed(npc_id: StringName, error: String)
+## Emitted after every turn with the prompt that was sent (see PromptBuilder.build)
+## and the result. The debug overlay listens to this.
+signal turn_finished(npc_id: StringName, prompt: Dictionary, result: Dictionary)
+
+enum Status { CONNECTING, READY, ERROR }
+
+const OllamaProvider := preload("res://addons/npc_dialogue/providers/ollama_provider.gd")
+const PromptBuilder := preload("res://addons/npc_dialogue/prompt_builder.gd")
+
+## Project settings and their defaults. Edit them in Project > Project Settings
+## (turn on "Advanced Settings") under "Npc Dialogue".
+const SETTINGS := {
+	"npc_dialogue/ollama/endpoint": "http://127.0.0.1:11434",
+	"npc_dialogue/ollama/model": "qwen3:4b-instruct",
+	"npc_dialogue/ollama/keep_alive": "30m",
+	"npc_dialogue/ollama/timeout_sec": 30.0,
+	"npc_dialogue/generation/temperature": 0.8,
+	"npc_dialogue/generation/num_ctx": 4096,
+	"npc_dialogue/generation/num_predict": 80,
+	"npc_dialogue/conversation/history_turns": 6,
+	"npc_dialogue/world/summary_path": "res://data/world.txt",
+}
+## Context-window tokens held back as a safety margin, since token counts are estimates.
+const RESERVED_TOKENS := 64
+
+var status: int = Status.CONNECTING
+var status_message := ""
+var provider: Node
+## Shared description of the world, added to every NPC's prompt.
+## Loaded from the world/summary_path setting; games can also set it directly.
+var world_summary := ""
+
+var _history := {}  # npc_id -> Array of {role, content}
+var _queue: Array[Request] = []
+var _current: Request
+var _busy := false
+
+
+class Request:
+	signal finished(result: Dictionary)
+	var character: NPCCharacter
+	var player_text: String
+	var context: Dictionary
+	var done := false
+	var result: Dictionary
+
+
+func _ready() -> void:
+	var summary_path: String = setting("npc_dialogue/world/summary_path")
+	if not summary_path.is_empty() and FileAccess.file_exists(summary_path):
+		world_summary = FileAccess.get_file_as_string(summary_path).strip_edges()
+
+	var ollama := OllamaProvider.new()
+	ollama.endpoint = setting("npc_dialogue/ollama/endpoint")
+	ollama.model = setting("npc_dialogue/ollama/model")
+	ollama.keep_alive = setting("npc_dialogue/ollama/keep_alive")
+	ollama.timeout_sec = setting("npc_dialogue/ollama/timeout_sec")
+	provider = ollama
+	add_child(provider)
+	# Check the backend and load the model now, so the first reply isn't slow.
+	_pump()
+
+
+## Sends the player's line to an NPC and waits for the reply.
+## `context` is passed to PromptBuilder.build (trust, game_state, lore, memories).
+## Returns {ok, error, text, stats}. Also emits reply_received or request_failed.
+func talk(character: NPCCharacter, player_text: String, context := {}) -> Dictionary:
+	var req := Request.new()
+	req.character = character
+	req.player_text = player_text
+	req.context = context
+	_queue.append(req)
+	_pump()
+	if not req.done:
+		await req.finished
+	return req.result
+
+
+## Picks one of the NPC's hand-written greetings and adds it to the conversation
+## history, so the model continues in the same voice. Returns "" if there are none.
+func greet(character: NPCCharacter) -> String:
+	if character.greeting_lines.is_empty():
+		return ""
+	var line: String = character.greeting_lines.pick_random()
+	var history: Array = _history.get(character.id, [])
+	history.append({"role": "assistant", "content": line})
+	_history[character.id] = history
+	return line
+
+
+## Drops queued requests for this NPC and aborts its reply in progress.
+func cancel(npc_id: StringName) -> void:
+	for req in _queue.duplicate():
+		if req.character.id == npc_id:
+			_queue.erase(req)
+			_finish(req, {"ok": false, "error": "cancelled"})
+	if _current and _current.character.id == npc_id:
+		provider.cancel()
+
+
+func clear_history(npc_id: StringName) -> void:
+	_history.erase(npc_id)
+
+
+func setting(key: String) -> Variant:
+	return ProjectSettings.get_setting(key, SETTINGS[key])
+
+
+## Works through the queue one request at a time.
+func _pump() -> void:
+	if _busy:
+		return
+	_busy = true
+	if status != Status.READY:
+		await _connect_backend()
+	while not _queue.is_empty():
+		var req: Request = _queue.pop_front()
+		if status != Status.READY:
+			# Try again, in case Ollama was started after the game.
+			await _connect_backend()
+		if status == Status.READY:
+			await _run(req)
+		else:
+			_finish(req, {"ok": false, "error": status_message})
+	_busy = false
+
+
+func _connect_backend() -> void:
+	_set_status(Status.CONNECTING, "Connecting to Ollama...")
+	var res: Dictionary = await provider.health_check()
+	if res.ok:
+		_set_status(Status.CONNECTING, "Loading model...")
+		res = await provider.warm_up()
+	if res.ok:
+		_set_status(Status.READY, "")
+	else:
+		_set_status(Status.ERROR, res.error)
+
+
+func _run(req: Request) -> void:
+	_current = req
+	var npc_id := req.character.id
+	var history: Array = _history.get(npc_id, [])
+	var context := req.context.duplicate()
+	if not context.has("world"):
+		context.world = world_summary
+	var budget: int = setting("npc_dialogue/generation/num_ctx") - setting("npc_dialogue/generation/num_predict") - RESERVED_TOKENS
+	var prompt := PromptBuilder.build(req.character, history, req.player_text, context, budget)
+
+	var res: Dictionary = await provider.chat(prompt.messages, {
+		"temperature": setting("npc_dialogue/generation/temperature"),
+		"num_ctx": setting("npc_dialogue/generation/num_ctx"),
+		"num_predict": setting("npc_dialogue/generation/num_predict"),
+	})
+	_current = null
+
+	if res.ok:
+		res.text = _clean_reply(res.text, res.truncated)
+		if res.text.is_empty():
+			res = {"ok": false, "error": "The model returned an empty reply."}
+	if res.ok:
+		history.append({"role": "user", "content": prompt.player_text})
+		history.append({"role": "assistant", "content": res.text})
+		var max_messages: int = setting("npc_dialogue/conversation/history_turns") * 2
+		while history.size() > max_messages:
+			history.pop_front()
+		_history[npc_id] = history
+	turn_finished.emit(npc_id, prompt, res)
+	_finish(req, res)
+
+
+## Light cleanup until the Phase 7 validator exists: drop markdown asterisks
+## and don't end mid-sentence when the reply hit the num_predict limit.
+func _clean_reply(text: String, truncated: bool) -> String:
+	text = text.replace("*", "").strip_edges()
+	if truncated:
+		var cut := int(max(text.rfind("."), text.rfind("!"), text.rfind("?")))
+		if cut > 0:
+			text = text.substr(0, cut + 1)
+	return text
+
+
+func _finish(req: Request, result: Dictionary) -> void:
+	req.result = result
+	req.done = true
+	if result.ok:
+		reply_received.emit(req.character.id, result.text)
+	else:
+		request_failed.emit(req.character.id, result.error)
+	req.finished.emit(result)
+
+
+func _set_status(new_status: int, message: String) -> void:
+	status = new_status
+	status_message = message
+	status_changed.emit(status, message)

@@ -1,0 +1,48 @@
+extends CanvasLayer
+## Press F3 to see what the model saw on the last turn: the full prompt, its
+## estimated size, what was dropped to fit the budget, and how long the reply took.
+
+const TOGGLE_KEY := KEY_F3
+
+var _panel: PanelContainer
+var _text: RichTextLabel
+
+
+func _ready() -> void:
+	layer = 100
+	_panel = PanelContainer.new()
+	_panel.set_anchors_preset(Control.PRESET_RIGHT_WIDE)
+	_panel.offset_left = -620
+	_panel.visible = false
+	add_child(_panel)
+
+	_text = RichTextLabel.new()
+	_text.bbcode_enabled = false
+	_text.selection_enabled = true
+	_text.add_theme_font_size_override("normal_font_size", 13)
+	_text.text = "No turns yet. Talk to an NPC, then check back here."
+	_panel.add_child(_text)
+
+	NPCDialogue.turn_finished.connect(_on_turn_finished)
+
+
+func _input(event: InputEvent) -> void:
+	if event is InputEventKey and event.pressed and not event.echo and event.keycode == TOGGLE_KEY:
+		_panel.visible = not _panel.visible
+		get_viewport().set_input_as_handled()
+
+
+func _on_turn_finished(npc_id: StringName, prompt: Dictionary, result: Dictionary) -> void:
+	var lines: Array[String] = ["NPC: %s   (F3 to hide)" % npc_id]
+	if result.ok:
+		var s: Dictionary = result.stats
+		lines.append("Reply: %.2f s (model load %.2f s), %d prompt tokens, %d reply tokens" % [
+			s.total_ms / 1000.0, s.load_ms / 1000.0, s.prompt_tokens, s.reply_tokens])
+	else:
+		lines.append("Error: " + result.error)
+	lines.append("Estimated prompt: ~%d of %d budget tokens" % [prompt.estimated_tokens, prompt.budget_tokens])
+	lines.append("Dropped to fit: %s" % prompt.dropped)
+	for message in prompt.messages:
+		lines.append("\n=== %s ===" % str(message.role).to_upper())
+		lines.append(message.content)
+	_text.text = "\n".join(lines)

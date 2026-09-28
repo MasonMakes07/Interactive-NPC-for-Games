@@ -1,0 +1,25 @@
+extends Node
+## Base class for model backends (Ollama now; llama.cpp and a test mock later).
+## Every method is a coroutine, so call it with `await`.
+## Results are Dictionaries that always contain "ok" (bool) and "error" (String).
+
+
+## Checks that the backend is reachable and the configured model is installed.
+func health_check() -> Dictionary:
+	return {"ok": false, "error": "health_check() is not implemented"}
+
+
+## Loads the model into memory so the first real reply isn't slow.
+func warm_up() -> Dictionary:
+	return {"ok": true, "error": ""}
+
+
+## Sends a chat (Array of {role, content}) and returns
+## {ok, error, text: String, truncated: bool, stats: Dictionary}.
+func chat(_messages: Array, _options: Dictionary) -> Dictionary:
+	return {"ok": false, "error": "chat() is not implemented"}
+
+
+## Aborts the request in flight, if any. That call returns with error "cancelled".
+func cancel() -> void:
+	pass
