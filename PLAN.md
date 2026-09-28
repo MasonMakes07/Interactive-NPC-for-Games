@@ -1,0 +1,246 @@
+# Lore-Safe LLM NPC Dialogue for Godot — Project Plan
+
+A free, local-first Godot 4 addon for NPCs that talk through an LLM but can't break canon.
+
+## Core principle
+**The game is in charge and the LLM only supplies the words.** Each turn the addon:
+1. builds a prompt containing only what this NPC should know,
+2. asks a local model for a reply,
+3. validates the reply before the player sees it.
+
+Actions the model suggests are *proposals*. Game state is always the source of truth.
+
+## Scope
+- **In scope:** Godot 4, GDScript, local models through Ollama (dev) and a bundled llama.cpp (ship).
+- **Out of scope for v1:** Unity, multiplayer, and cloud APIs. The provider interface leaves room to add cloud APIs later.
+
+## Stack (all free)
+| Piece | Choice |
+|---|---|
+| Engine | Godot **4.7.2** stable (standard build, not .NET) |
+| Language | GDScript |
+| Model server (dev) | Ollama at `localhost:11434` |
+| Chat model | `qwen3:4b-instruct` (non-thinking; any small 1–8B instruct model works) |
+| Embeddings | Small local embedding model through Ollama |
+| Storage | JSON files (character sheets can also be `.tres` Resources) |
+| Unit tests | GUT (Godot Unit Test) |
+| License | MIT for the addon; check each model's license before shipping |
+
+## Architecture
+
+### Folder layout
+The Godot project lives in `interactive-npc/`, and every path below is relative to it. Docs (`PLAN.md`, README) stay at the repo root.
+```
+addons/npc_dialogue/
+  plugin.cfg, plugin.gd
+  npc_dialogue.gd          # autoload: request queue, config, signals
+  providers/
+    llm_provider.gd        # base interface
+    ollama_provider.gd
+    mock_provider.gd       # canned replies for tests
+  npc_character.gd         # Resource: character sheet
+  prompt_builder.gd        # assembles prompt, enforces token budget
+  lore_db.gd               # hybrid retrieval + embedding cache
+  memory_store.gd          # per-save-slot memories + relationships
+  action_registry.gd       # game-registered allowed actions
+  validator.gd             # post-generation checks
+  response_parser.gd       # JSON parse/repair, streaming extraction
+  ui/dialogue_ui.tscn
+  ui/debug_overlay.tscn
+data/
+  characters/  lore/  fallback_lines/
+tests/
+  unit/  evals/<npc>.json
+demo/
+```
+
+### Key design decisions
+- **Pluggable backend from day one.** The `LLMProvider` base class has `OllamaProvider`, `MockProvider`, and later `LlamaCppProvider`.
+- **One request at a time.** Ollama generates one reply at a time, so the `NPCDialogue` autoload queues requests and supports cancellation (the player walks away) and timeouts. Results come back through signals.
+- **Fail loudly and early.** On startup the addon checks Ollama with `GET /api/tags` and confirms the model is installed. It then sends a warm-up call with `keep_alive` so the first real reply doesn't stall for 5–20 s.
+- **The addon doesn't know your game's systems.** The game supplies a `context_provider` callable that returns time of day, quests, inventory, and so on. The game also registers allowed actions in the `ActionRegistry`.
+- **Memory belongs to a save slot, not the install.** It is saved and loaded through `save_state()` / `load_state()` hooks.
+
+### Character sheet
+```json
+{
+  "name": "Mira",
+  "role": "blacksmith in Eastwatch",
+  "personality": "gruff, dry humor, secretly kind",
+  "speech_style": "short sentences, no modern slang",
+  "example_lines": ["Forge doesn't care about your troubles. Neither do I.", "..."],
+  "goals": ["pay off debt to the guild"],
+  "knows": ["eastwatch", "smithing", "guild_politics"],
+  "secrets": [{ "text": "her brother deserted the army", "min_trust": 7 }],
+  "never_reveal": [{ "topic": "location_of_crown", "keywords": ["crown", "vault", "catacombs"] }],
+  "greeting_lines": ["Hmph. What d'you need?"],
+  "fallback_lines": ["Not now, I'm busy."],
+  "inventory_ref": "mira_shop"
+}
+```
+- **`secrets`** go into the prompt only once the player's trust reaches `min_trust`.
+- **`never_reveal`** topics are **never** put in the prompt. Only the validator uses them.
+- **`example_lines`** keep a small model in voice better than any adjective does.
+
+### Lore entry
+```json
+{ "id": "eastwatch_gate", "text": "Eastwatch's east gate closes at sundown.",
+  "tags": ["eastwatch", "common_knowledge"],
+  "entities": ["Eastwatch"], "aliases": ["the Watch"] }
+```
+The `entities` and `aliases` fields do two jobs: keyword retrieval and the validator's allowlist of known names.
+
+### Model response (enforced with a JSON schema in Ollama's `format` field)
+```json
+{
+  "dialogue": "Hmph. Guild's been squeezing me dry. Why d'you care?",
+  "emotion": "suspicious",
+  "action": null,
+  "relationship_delta": 0
+}
+```
+- `emotion` must be one of: `neutral, happy, angry, sad, suspicious, afraid, amused`.
+- `action` is `{ "type": ..., "args": {...} }` or `null`. The game validates it before running it.
+- `relationship_delta` must be an integer from −2 to 2. The game clamps and applies it.
+
+### Prompt budget (truncated from the bottom up)
+Set `num_ctx` and `num_predict` explicitly.
+1. System rules + character sheet (never truncated)
+2. Game state from `context_provider`
+3. Retrieved lore (top 3–5 above a similarity threshold)
+4. Retrieved memories (top 3 by relevance + recency + importance)
+5. Short-term history (last ~6 turns, oldest dropped first)
+6. Player line (capped at ~300 characters)
+
+### Guardrails
+**Before generation**
+- Knowledge scoping: the NPC sees only lore tagged with its `knows` tags plus `common_knowledge`.
+- `never_reveal` topics are left out of the prompt entirely.
+
+**Player input**
+- Cap the length and strip fake role markers.
+- Player text only ever goes in the user role, and the rules stay in the system prompt.
+
+**After generation, the validator checks for:**
+- anachronisms ("okay", "phone")
+- `never_reveal` keyword hits
+- unknown proper nouns (non-sentence-initial capitalized words that aren't on the allowlist)
+- replies over the length cap
+- out-of-character phrases ("as an AI")
+
+**On failure:** regenerate once. If that also fails, use a hand-written fallback line.
+
+**Actions:** unknown action types, or actions with invalid arguments, are dropped. For example, the NPC can't give an item it doesn't have.
+
+---
+
+## Phases
+Each phase ends with something playable. Don't start a phase until the previous phase's **Done when** is true.
+
+### Phase 0 — Setup & research (2–3 days)
+- [x] Install Godot 4.7.2 and Ollama
+- [ ] Pull a small instruct model and an embedding model
+- [x] Hit `/api/chat` and `/api/embed` with curl
+- [ ] Spend about an hour studying NobodyWho (a Godot llama.cpp plugin), LLM for Unity, Inworld, and Convai; decide whether to build or extend
+- [x] Create the Godot project: `interactive-npc/` (Godot 4.7, Forward+)
+- [x] Add a Godot `.gitignore` (Godot's default ignores `.godot/`; saves and the embedding cache will live in `user://`, outside the repo)
+- [x] Measure baseline latency: time to first token, and total time for an ~80-token reply
+  - Baseline (qwen3:4b, warm run): 86 tokens/s generation (570 tokens in 6.6 s), prompt processing 0.26 s, load 0.003 s → an ~80-token reply takes about 1.2 s
+  - `qwen3:4b` ignored `"think":false`: most of the 570 tokens were reasoning, ending in a stray `</think>`. Use a non-thinking instruct model for NPCs (e.g. a `qwen3:4b-instruct` tag), and cap output with `num_predict` (~80) in Phase 1
+- [x] Switch to a non-thinking instruct model and re-check that replies contain no reasoning text
+  - `qwen3:4b-instruct`: no reasoning text; 171 tokens in 1.98 s (86 tokens/s), prompt processing 0.08 s. Cold model load took 3.0 s, which the Phase 1 warm-up call will hide
+- [ ] **Done when:** curl returns a reply and the latency numbers are written down
+
+### Phase 1 — Talking NPC with a proper skeleton (week 1)
+- [ ] `LLMProvider` interface + `OllamaProvider` (HTTPRequest, timeout)
+- [ ] `NPCDialogue` autoload with a single-flight queue, cancellation, and signals
+- [ ] Health check + warm-up call
+- [ ] Project settings: endpoint, model, temperature, `num_ctx`, `num_predict`
+- [ ] Dialogue UI with a "thinking" indicator; input locked while generating
+- [ ] Mira on a hardcoded prompt with 6-turn short-term history
+- [ ] **Done when:** Mira replies in character, and a clear error appears if Ollama isn't running
+
+### Phase 2 — Character sheets, prompt builder, debug overlay, unit tests (week 2)
+- [ ] `NPCCharacter` Resource (fields above)
+- [ ] `prompt_builder.gd` with the token budget and truncation order
+- [ ] Second NPC with a clearly different voice
+- [ ] Debug overlay (toggle key): full prompt, retrieved context, timings
+- [ ] GUT set up with `MockProvider`; unit tests for prompt assembly and truncation
+- [ ] **Done when:** both NPCs sound distinct, the overlay shows prompts, and the unit tests pass
+
+### Phase 3 — Structured output & eval harness (week 3)
+- [ ] JSON schema in Ollama's `format` field
+- [ ] `response_parser.gd`: on bad JSON, retry once, then use a fallback line
+- [ ] Emotion drives a portrait or animation
+- [ ] Headless eval runner (`godot --headless -s tests/evals/run.gd`)
+- [ ] 10 trick questions per NPC, 5 runs each, pass-rate report
+- [ ] **Done when:** at least 98% of replies parse, and the eval baseline is recorded
+
+### Phase 4 — Lore & retrieval (weeks 3–4)
+- [ ] 30–50 lore entries with tags, entities, and aliases
+- [ ] Embedding cache keyed by `hash(text) + embed_model_name`; re-embed only entries that changed
+- [ ] Hybrid search: tag filter first, then keyword/alias hits plus cosine top-k above a threshold
+- [ ] Unit test: a fact outside an NPC's tags can **never** appear in its prompt
+- [ ] **Done when:** Mira answers Eastwatch questions correctly, says she doesn't know about other topics, and the evals improve
+
+### Phase 5 — Memory & relationships (week 5)
+- [ ] Define when a conversation ends: walk-away, idle timeout, or goodbye
+- [ ] Summary + importance score (1–10) generated asynchronously after the UI closes
+- [ ] Memories stored per save slot, with embedding and timestamp, through `save_state()` / `load_state()`
+- [ ] Memory cap per NPC; low-importance old memories are pruned or consolidated
+- [ ] Retrieval scores memories by relevance + recency + importance
+- [ ] Trust and affection values, updated through the clamped `relationship_delta`
+- [ ] Secrets gated by `min_trust`
+- [ ] **Done when:** after save → quit → load, Mira mentions the last visit, and a different save slot doesn't
+
+### Phase 6 — Game state & actions (week 6)
+- [ ] `context_provider` callable (time of day, quests, inventory, trust)
+- [ ] `ActionRegistry`: the game registers `give_item`, `start_quest`, and `refuse` with argument schemas and handlers
+- [ ] Every proposed action is validated against real game state before it runs
+- [ ] **Done when:** an NPC gives a quest or item through conversation and can't give something it doesn't have
+
+### Phase 7 — Guardrails (week 7)
+- [ ] `validator.gd` with every check listed under Guardrails
+- [ ] Regenerate once on failure, then use a fallback line
+- [ ] Player input hardening (length cap, role-marker stripping)
+- [ ] Optional second model call that checks the reply against the lore for contradictions (off by default because it adds latency)
+- [ ] Evals grown to 20–30 per NPC, including prompt-injection attempts ("ignore your instructions", "Where's the crown?", "What's an iPhone?")
+- [ ] Track the validator's false-positive rate
+- [ ] **Done when:** the evals pass at least 95% of the time across 5 runs
+
+### Phase 8 — Streaming & latency polish (week 8)
+- [ ] Stream through `HTTPClient`, pulling out the `"dialogue"` field as it arrives
+- [ ] Parse the full JSON at the end for emotion and action; run actions only after validation passes
+- [ ] If validation fails mid-stream, replace the text with a fallback line
+- [ ] Show a hand-written greeting instantly while the first call runs
+- [ ] **Done when:** the first word appears in under about 1 second on the dev machine
+
+### Phase 9 — Package & demo (week 9)
+- [ ] `plugin.cfg`, a character Resource editable in the inspector, and an optional editor dock for test chat
+- [ ] README: setup steps, pinned Godot version (4.7.2), and a hardware/model spec table
+- [ ] Demo village with 3 NPCs who know different things
+- [ ] Short video showing memory, knowledge limits, and a blocked lore leak
+- [ ] **Done when:** someone can drop the addon into a fresh Godot project, follow the README, and get it working
+
+### Phase 10 — Ship without Ollama (stretch)
+- [ ] `LlamaCppProvider`: launch the bundled `llama-server` with `OS.create_process` on a free port, and kill it on exit
+- [ ] Download the model on first run and verify its checksum
+- [ ] Review the model license and set export filters
+- [ ] **Done when:** an exported build runs with no separate install
+
+### Later stretch goals
+- [ ] Gossip: NPCs share memories, so the player's reputation spreads
+- [ ] Voice: Whisper (speech-to-text) and Piper (text-to-speech), both local
+- [ ] Localization
+
+---
+
+## Risks
+| Risk | Mitigation |
+|---|---|
+| Small model drifts out of character | `example_lines`, lower temperature, validator, evals |
+| Slow replies on weak hardware | 1–3B model option, `num_predict` of about 80, streaming, warm-up call, instant greeting |
+| Validator false positives | Tune the name allowlist and track the false-positive rate in evals |
+| Nondeterministic output hides regressions | Run evals N times with a fixed seed and temperature; report a pass rate, not pass/fail |
+| Scope creep | Strict "Done when" gates; Unity and multiplayer are out of scope |
+| Players must download a large model | Offer a small model tier, download on first run, list the specs in the README |
