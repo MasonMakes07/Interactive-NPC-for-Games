@@ -1,0 +1,70 @@
+extends RefCounted
+## Parses the model's JSON reply. SCHEMA is the shape the model is asked for;
+## Ollama enforces it through the request's "format" field, but the parser still
+## checks everything, since other backends (and truncated replies) may not comply.
+
+const EMOTIONS := ["neutral", "happy", "angry", "sad", "suspicious", "afraid", "amused"]
+const MAX_DELTA := 2
+
+## Dialogue comes first so a streamed reply (Phase 8) can show it early.
+const SCHEMA := {
+	"type": "object",
+	"properties": {
+		"dialogue": {"type": "string"},
+		"emotion": {"type": "string", "enum": EMOTIONS},
+		"relationship_delta": {"type": "integer", "minimum": -MAX_DELTA, "maximum": MAX_DELTA},
+	},
+	"required": ["dialogue", "emotion", "relationship_delta"],
+}
+
+
+## Returns {ok, error, dialogue, emotion, relationship_delta}. An unknown emotion
+## becomes "neutral" and the delta is clamped; only missing or empty dialogue fails.
+static func parse(text: String) -> Dictionary:
+	var body := _extract_object(text)
+	if body.is_empty():
+		return _fail("no JSON object in the reply")
+	var json := JSON.new()
+	if json.parse(body) != OK:
+		return _fail("invalid JSON: " + json.get_error_message())
+	if not json.data is Dictionary:
+		return _fail("the reply isn't a JSON object")
+	var data: Dictionary = json.data
+
+	if not data.get("dialogue") is String:
+		return _fail("\"dialogue\" is missing or not a string")
+	var dialogue := clean_dialogue(data.dialogue)
+	if dialogue.is_empty():
+		return _fail("\"dialogue\" is empty")
+
+	var emotion := str(data.get("emotion", "")).strip_edges().to_lower()
+	if not emotion in EMOTIONS:
+		emotion = "neutral"
+
+	var delta := 0
+	var raw_delta: Variant = data.get("relationship_delta", 0)
+	if raw_delta is int or raw_delta is float:
+		delta = clampi(int(raw_delta), -MAX_DELTA, MAX_DELTA)
+
+	return {"ok": true, "error": "", "dialogue": dialogue, "emotion": emotion, "relationship_delta": delta}
+
+
+## Strips markdown asterisks, line breaks, and wrapping quotes from spoken text.
+static func clean_dialogue(text: String) -> String:
+	text = text.replace("*", "").replace("\n", " ").strip_edges()
+	if text.length() >= 2 and text.begins_with("\"") and text.ends_with("\""):
+		text = text.substr(1, text.length() - 2).strip_edges()
+	return text
+
+
+## The outermost {...} in the text, ignoring code fences or chatter around it.
+static func _extract_object(text: String) -> String:
+	var start := text.find("{")
+	var end := text.rfind("}")
+	if start == -1 or end <= start:
+		return ""
+	return text.substr(start, end - start + 1)
+
+
+static func _fail(message: String) -> Dictionary:
+	return {"ok": false, "error": message}

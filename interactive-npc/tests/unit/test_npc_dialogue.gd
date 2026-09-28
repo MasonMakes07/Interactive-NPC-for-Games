@@ -3,6 +3,7 @@ extends GutTest
 
 const NPCDialogueScript := preload("res://addons/npc_dialogue/npc_dialogue.gd")
 const MockProvider := preload("res://addons/npc_dialogue/providers/mock_provider.gd")
+const ResponseParser := preload("res://addons/npc_dialogue/response_parser.gd")
 
 var dialogue: Node
 var mock: Node
@@ -31,11 +32,20 @@ func _system() -> String:
 
 
 func test_connects_and_replies() -> void:
-	mock.replies = ["Coin first."]
+	mock.replies = [MockProvider.json_reply("Coin first.", "suspicious", -1)]
 	var res: Dictionary = await dialogue.talk(mira, "Can you fix my sword?")
 	assert_eq(dialogue.status, NPCDialogueScript.Status.READY)
 	assert_true(res.ok)
 	assert_eq(res.text, "Coin first.")
+	assert_eq(res.emotion, "suspicious")
+	assert_eq(res.relationship_delta, -1)
+	assert_false(res.fallback)
+	assert_eq(res.attempts, 1)
+
+
+func test_asks_for_the_reply_schema() -> void:
+	await dialogue.talk(mira, "Hi")
+	assert_eq(mock.calls[0].response_format, ResponseParser.SCHEMA)
 
 
 func test_reports_backend_down() -> void:
@@ -64,7 +74,7 @@ func test_sends_generation_settings() -> void:
 
 
 func test_history_carries_between_turns() -> void:
-	mock.replies = ["Coin first.", "Fine."]
+	mock.replies = [MockProvider.json_reply("Coin first."), MockProvider.json_reply("Fine.")]
 	await dialogue.talk(mira, "Fix my sword?")
 	await dialogue.talk(mira, "Here's the coin.")
 	var contents: Array = mock.last_messages().map(func(m): return m.content)
@@ -138,22 +148,46 @@ func test_context_passes_through_to_the_prompt() -> void:
 
 
 func test_strips_asterisks() -> void:
-	mock.replies = ["*wipes hands* Hmph. **Fine.**"]
+	mock.replies = [MockProvider.json_reply("*wipes hands* Hmph. **Fine.**")]
 	var res: Dictionary = await dialogue.talk(mira, "Hi")
 	assert_eq(res.text, "wipes hands Hmph. Fine.")
 
 
-func test_truncated_reply_is_cut_to_last_sentence() -> void:
-	mock.truncated = true
-	mock.replies = ["Blade's done. Pay up. And another thing, the gui"]
+func test_bad_json_is_retried_once() -> void:
+	mock.replies = ["{\"dialogue\": \"Blade's done. Pay", MockProvider.json_reply("Blade's done.")]
 	var res: Dictionary = await dialogue.talk(mira, "Hi")
-	assert_eq(res.text, "Blade's done. Pay up.")
+	assert_eq(res.text, "Blade's done.")
+	assert_eq(res.attempts, 2)
+	assert_false(res.fallback)
+	assert_eq(mock.calls.size(), 2)
 
 
-func test_empty_reply_is_an_error() -> void:
-	mock.replies = ["  **  "]
+func test_bad_json_twice_uses_a_fallback_line() -> void:
+	mock.replies = ["not json", "{\"dialogue\": \"\"}"]
+	var res: Dictionary = await dialogue.talk(mira, "Hi")
+	assert_true(res.ok, "the player still gets a line")
+	assert_true(res.fallback)
+	assert_has(mira.fallback_lines, res.text)
+	assert_eq(res.emotion, "neutral")
+	assert_eq(res.relationship_delta, 0)
+	assert_eq(res.attempts, 2)
+	assert_eq(res.raw_replies, ["not json", "{\"dialogue\": \"\"}"] as Array[String])
+	assert_string_contains(res.parse_error, "empty")
+
+
+func test_fallback_line_goes_into_history() -> void:
+	mock.replies = ["x", "y"]
+	var res: Dictionary = await dialogue.talk(mira, "Hi")
+	await dialogue.talk(mira, "Hello?")
+	assert_eq(mock.last_messages()[2], {"role": "assistant", "content": res.text})
+
+
+func test_backend_errors_are_not_retried() -> void:
+	mock.fail_with = "Ollama didn't answer within 30 seconds."
 	var res: Dictionary = await dialogue.talk(mira, "Hi")
 	assert_false(res.ok)
+	assert_eq(res.error, "Ollama didn't answer within 30 seconds.")
+	assert_eq(mock.calls.size(), 1)
 	await dialogue.talk(mira, "Hi")
 	assert_eq(mock.last_messages().size(), 2, "failed turns aren't added to history")
 

@@ -32,7 +32,7 @@ ollama/keep_alive="30m"
 ollama/timeout_sec=30.0
 generation/temperature=0.8
 generation/num_ctx=4096
-generation/num_predict=80
+generation/num_predict=120
 conversation/history_turns=6
 
 [physics]

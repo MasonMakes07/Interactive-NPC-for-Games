@@ -16,7 +16,8 @@ func warm_up() -> Dictionary:
 
 ## Sends a chat (Array of {role, content}) and returns
 ## {ok, error, text: String, truncated: bool, stats: Dictionary}.
-func chat(_messages: Array, _options: Dictionary) -> Dictionary:
+## `response_format` is a JSON schema the reply must follow ({} for free text).
+func chat(_messages: Array, _options: Dictionary, _response_format := {}) -> Dictionary:
 	return {"ok": false, "error": "chat() is not implemented"}
 
 

@@ -20,7 +20,7 @@ Actions the model suggests are *proposals*. Game state is always the source of t
 | Engine | Godot **4.7.2** stable (standard build, not .NET) |
 | Language | GDScript |
 | Model server (dev) | Ollama at `localhost:11434` |
-| Chat model | `qwen3:4b-instruct` (non-thinking; any small 1–8B instruct model works) |
+| Chat model | `qwen3:4b-instruct` (non-thinking; any small 1–8B instruct model works). `num_predict` 120: ~80 tokens of dialogue plus the JSON |
 | Embeddings | Small local embedding model through Ollama |
 | Storage | JSON files (character sheets can also be `.tres` Resources) |
 | Unit tests | GUT (Godot Unit Test) |
@@ -180,12 +180,15 @@ Each phase ends with something playable. Don't start a phase until the previous 
 - [ ] **Done when:** both NPCs sound distinct, the overlay shows prompts, and the unit tests pass
 
 ### Phase 3 — Structured output & eval harness (week 3)
-- [ ] JSON schema in Ollama's `format` field
-- [ ] `response_parser.gd`: on bad JSON, retry once, then use a fallback line
-- [ ] Emotion drives a portrait or animation
-- [ ] Headless eval runner (`godot --headless -s tests/evals/run.gd`)
-- [ ] 10 trick questions per NPC, 5 runs each, pass-rate report
-- [ ] **Done when:** at least 98% of replies parse, and the eval baseline is recorded
+- [x] JSON schema in Ollama's `format` field (`dialogue`, `emotion`, `relationship_delta`; `action` waits for Phase 6's action registry)
+- [x] `response_parser.gd`: on bad JSON, retry once, then use a fallback line
+- [x] Emotion drives a portrait or animation (placeholder colored portrait + label in the chat box)
+- [x] Headless eval runner (`godot --headless --path interactive-npc -s res://tests/evals/run.gd`, options `-- --runs=N --only=mira`); report in `tests/evals/results/latest.md`
+- [x] 10 trick questions per NPC, 5 runs each, pass-rate report (`tests/evals/mira.json`, `tobin.json`)
+- [x] **Done when:** at least 98% of replies parse, and the eval baseline is recorded
+  - Baseline (2026-09-28, qwen3:4b-instruct, temp 0.8, num_predict 120): **100% parsed** (all first try), **99/100 replies pass every check**, 19/20 cases pass all 5 runs, 0.65 s average reply
+  - First run was 83%. Mira parroted her greeting and an all-purpose example line ("You want kindness, try the chapel") whenever she didn't know something. Swapping that line for one that shows her saying she doesn't know took her from 36/50 to 50/50. Example lines teach behavior, not just voice
+  - Results vary between runs: Tobin speculated about a crown "vault" once in 5 runs on one pass and not on the next. Compare several runs before trusting a change
 
 ### Phase 4 — Lore & retrieval (weeks 3–4)
 - [ ] 30–50 lore entries with tags, entities, and aliases

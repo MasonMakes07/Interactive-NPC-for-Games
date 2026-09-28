@@ -38,6 +38,11 @@ func _on_turn_finished(npc_id: StringName, prompt: Dictionary, result: Dictionar
 		var s: Dictionary = result.stats
 		lines.append("Reply: %.2f s (model load %.2f s), %d prompt tokens, %d reply tokens" % [
 			s.total_ms / 1000.0, s.load_ms / 1000.0, s.prompt_tokens, s.reply_tokens])
+		lines.append("Emotion: %s   Relationship delta: %+d   Attempts: %d%s" % [
+			result.emotion, result.relationship_delta, result.attempts,
+			"   FALLBACK (%s)" % result.parse_error if result.fallback else ""])
+		for i in result.raw_replies.size():
+			lines.append("Raw reply %d: %s" % [i + 1, result.raw_replies[i]])
 	else:
 		lines.append("Error: " + result.error)
 	lines.append("Estimated prompt: ~%d of %d budget tokens" % [prompt.estimated_tokens, prompt.budget_tokens])

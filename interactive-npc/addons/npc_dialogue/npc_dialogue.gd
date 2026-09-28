@@ -8,7 +8,7 @@ extends Node
 ##     var mira := NPCCharacter.from_json("res://data/characters/mira.json")
 ##     var greeting := NPCDialogue.greet(mira)
 ##     var res: Dictionary = await NPCDialogue.talk(mira, "Hello")
-##     if res.ok: print(res.text) else: print(res.error)
+##     if res.ok: print(res.text, " ", res.emotion) else: print(res.error)
 
 signal status_changed(status: int, message: String)
 signal reply_received(npc_id: StringName, text: String)
@@ -23,6 +23,7 @@ enum Status { CONNECTING, READY, ERROR }
 
 const OllamaProvider := preload("res://addons/npc_dialogue/providers/ollama_provider.gd")
 const PromptBuilder := preload("res://addons/npc_dialogue/prompt_builder.gd")
+const ResponseParser := preload("res://addons/npc_dialogue/response_parser.gd")
 
 ## Project settings and their defaults. Edit them in Project > Project Settings
 ## (turn on "Advanced Settings") under "Npc Dialogue".
@@ -33,12 +34,15 @@ const SETTINGS := {
 	"npc_dialogue/ollama/timeout_sec": 30.0,
 	"npc_dialogue/generation/temperature": 0.8,
 	"npc_dialogue/generation/num_ctx": 4096,
-	"npc_dialogue/generation/num_predict": 80,
+	# Room for about 80 tokens of dialogue plus the JSON around it.
+	"npc_dialogue/generation/num_predict": 120,
 	"npc_dialogue/conversation/history_turns": 6,
 	"npc_dialogue/world/summary_path": "res://data/world.txt",
 }
 ## Context-window tokens held back as a safety margin, since token counts are estimates.
 const RESERVED_TOKENS := 64
+## One try plus one retry when the reply doesn't parse; then a fallback line.
+const MAX_ATTEMPTS := 2
 
 var status: int = Status.CONNECTING
 var status_message := ""
@@ -84,7 +88,10 @@ func _ready() -> void:
 
 ## Sends the player's line to an NPC and waits for the reply.
 ## `context` is passed to PromptBuilder.build (trust, game_state, lore, memories).
-## Returns {ok, error, text, stats}. Also emits reply_received or request_failed.
+## Returns {ok, error, text, emotion, relationship_delta, fallback, attempts,
+## raw_replies, stats}. `fallback` is true when the model's reply never parsed and
+## `text` is one of the character's fallback lines instead.
+## Also emits reply_received or request_failed.
 func talk(character: NPCCharacter, player_text: String, context := {}) -> Dictionary:
 	var req := Request.new()
 	req.character = character
@@ -196,18 +203,41 @@ func _run(req: Request) -> void:
 	var budget: int = setting("npc_dialogue/generation/num_ctx") - setting("npc_dialogue/generation/num_predict") - RESERVED_TOKENS
 	var prompt := PromptBuilder.build(req.character, history, req.player_text, context, budget)
 
-	var res: Dictionary = await provider.chat(prompt.messages, {
+	var options := {
 		"temperature": setting("npc_dialogue/generation/temperature"),
 		"num_ctx": setting("npc_dialogue/generation/num_ctx"),
 		"num_predict": setting("npc_dialogue/generation/num_predict"),
-	})
+	}
+
+	# Ask for a structured reply; if it doesn't parse, ask again once.
+	# Backend errors (offline, timeout, cancelled) aren't retried.
+	var res: Dictionary
+	var reply: Dictionary
+	var raw_replies: Array[String] = []
+	for attempt in MAX_ATTEMPTS:
+		res = await provider.chat(prompt.messages, options, ResponseParser.SCHEMA)
+		if not res.ok:
+			break
+		raw_replies.append(res.text)
+		reply = ResponseParser.parse(res.text)
+		if reply.ok:
+			break
 	_current = null
 
 	if res.ok:
-		res.text = _clean_reply(res.text, res.truncated)
-		if res.text.is_empty():
-			res = {"ok": false, "error": "The model returned an empty reply."}
-	if res.ok:
+		res.raw_replies = raw_replies
+		res.attempts = raw_replies.size()
+		res.fallback = not reply.ok
+		if reply.ok:
+			res.text = reply.dialogue
+			res.emotion = reply.emotion
+			res.relationship_delta = reply.relationship_delta
+		else:
+			# The player still gets an in-character line, never an error.
+			res.parse_error = reply.error
+			res.text = _fallback_line(req.character)
+			res.emotion = "neutral"
+			res.relationship_delta = 0
 		history.append({"role": "user", "content": prompt.player_text})
 		history.append({"role": "assistant", "content": res.text})
 		var max_messages: int = setting("npc_dialogue/conversation/history_turns") * 2
@@ -218,15 +248,10 @@ func _run(req: Request) -> void:
 	_finish(req, res)
 
 
-## Light cleanup until the Phase 7 validator exists: drop markdown asterisks
-## and don't end mid-sentence when the reply hit the num_predict limit.
-func _clean_reply(text: String, truncated: bool) -> String:
-	text = text.replace("*", "").strip_edges()
-	if truncated:
-		var cut := int(max(text.rfind("."), text.rfind("!"), text.rfind("?")))
-		if cut > 0:
-			text = text.substr(0, cut + 1)
-	return text
+func _fallback_line(character: NPCCharacter) -> String:
+	if character.fallback_lines.is_empty():
+		return "Hm. Give me a moment."
+	return character.fallback_lines.pick_random()
 
 
 func _finish(req: Request, result: Dictionary) -> void:

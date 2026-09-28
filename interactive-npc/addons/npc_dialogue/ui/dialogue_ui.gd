@@ -6,6 +6,19 @@ extends PanelContainer
 ## Passed to NPCDialogue.talk each turn (trust, game_state, ...).
 var context := {}
 
+## Placeholder portrait colors until there's real art or animation per emotion.
+const EMOTION_COLORS := {
+	"neutral": Color(0.42, 0.44, 0.5),
+	"happy": Color(0.3, 0.62, 0.35),
+	"angry": Color(0.75, 0.25, 0.2),
+	"sad": Color(0.3, 0.4, 0.7),
+	"suspicious": Color(0.62, 0.5, 0.18),
+	"afraid": Color(0.55, 0.35, 0.65),
+	"amused": Color(0.85, 0.58, 0.2),
+}
+
+var _portrait: ColorRect
+var _emotion_label: Label
 var _log: RichTextLabel
 var _status: Label
 var _line: LineEdit
@@ -49,10 +62,32 @@ func _build() -> void:
 	box.add_theme_constant_override("separation", 8)
 	add_child(box)
 
+	var header := HBoxContainer.new()
+	header.add_theme_constant_override("separation", 12)
+	box.add_child(header)
+	_portrait = ColorRect.new()
+	_portrait.custom_minimum_size = Vector2(64, 64)
+	_portrait.color = EMOTION_COLORS.neutral
+	header.add_child(_portrait)
+	var initial := Label.new()
+	initial.text = character.display_name.left(1)
+	initial.set_anchors_preset(Control.PRESET_FULL_RECT)
+	initial.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	initial.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
+	initial.add_theme_font_size_override("font_size", 32)
+	_portrait.add_child(initial)
+
+	var names := VBoxContainer.new()
+	names.alignment = BoxContainer.ALIGNMENT_CENTER
+	header.add_child(names)
 	var title := Label.new()
 	title.text = character.display_name
 	title.add_theme_font_size_override("font_size", 22)
-	box.add_child(title)
+	names.add_child(title)
+	_emotion_label = Label.new()
+	_emotion_label.text = "Neutral"
+	_emotion_label.modulate = Color(1, 1, 1, 0.7)
+	names.add_child(_emotion_label)
 
 	_log = RichTextLabel.new()
 	_log.bbcode_enabled = true
@@ -94,7 +129,9 @@ func _on_submit(text: String) -> void:
 	_set_thinking(false)
 	if res.ok:
 		_append(character.display_name, res.text, "#f0c674")
-		_log.append_text("[color=#888888][font_size=12](%.1f s)[/font_size][/color]\n" % (res.stats.total_ms / 1000.0))
+		_set_emotion(res.emotion)
+		var note := ", fallback line" if res.fallback else (", retried" if res.attempts > 1 else "")
+		_log.append_text("[color=#888888][font_size=12](%.1f s%s)[/font_size][/color]\n" % [res.stats.total_ms / 1000.0, note])
 	elif res.error == "cancelled":
 		_log.append_text("[color=#888888](%s didn't answer.)[/color]\n" % character.display_name)
 	else:
@@ -116,6 +153,11 @@ func _on_status_changed(status: int, message: String) -> void:
 		return
 	_status.text = message
 	_status.modulate = Color(1, 0.45, 0.45) if status == NPCDialogue.Status.ERROR else Color(1, 1, 1, 0.7)
+
+
+func _set_emotion(emotion: String) -> void:
+	_emotion_label.text = emotion.capitalize()
+	create_tween().tween_property(_portrait, "color", EMOTION_COLORS.get(emotion, EMOTION_COLORS.neutral), 0.25)
 
 
 func _append(speaker: String, text: String, color: String) -> void:

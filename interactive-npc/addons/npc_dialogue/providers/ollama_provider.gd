@@ -38,14 +38,17 @@ func warm_up() -> Dictionary:
 	})
 
 
-func chat(messages: Array, options: Dictionary) -> Dictionary:
-	var res: Dictionary = await _request(HTTPClient.METHOD_POST, "/api/chat", {
+func chat(messages: Array, options: Dictionary, response_format := {}) -> Dictionary:
+	var body := {
 		"model": model,
 		"messages": messages,
 		"stream": false,
 		"keep_alive": keep_alive,
 		"options": options,
-	})
+	}
+	if not response_format.is_empty():
+		body.format = response_format
+	var res: Dictionary = await _request(HTTPClient.METHOD_POST, "/api/chat", body)
 	if not res.ok:
 		return res
 	var data: Dictionary = res.data
