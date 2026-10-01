@@ -45,6 +45,12 @@ func _on_turn_finished(npc_id: StringName, prompt: Dictionary, result: Dictionar
 			lines.append("Raw reply %d: %s" % [i + 1, result.raw_replies[i]])
 	else:
 		lines.append("Error: " + result.error)
+	var search: Dictionary = prompt.get("lore_search", {})
+	if not search.is_empty():
+		lines.append("Lore search (%s, %d ms): %d found%s" % [search.mode, search.ms, search.results.size(),
+			"   warning: " + search.error if not search.error.is_empty() else ""])
+		for r in search.results:
+			lines.append("  %.2f %s%s" % [r.similarity, r.id, "  [named]" if r.name_match else ""])
 	lines.append("Estimated prompt: ~%d of %d budget tokens" % [prompt.estimated_tokens, prompt.budget_tokens])
 	lines.append("Dropped to fit: %s" % prompt.dropped)
 	for message in prompt.messages:

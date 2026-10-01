@@ -14,6 +14,13 @@ var healthy := true
 var fail_with := ""
 ## Every chat call, in order: {messages, options, response_format}.
 var calls: Array[Dictionary] = []
+## False makes embed() fail, as if the embedding model weren't installed.
+var embeddings_available := true
+## Every text sent to embed(), in order.
+var embedded_texts: Array[String] = []
+
+## Size of the mock's word-hashing vectors.
+const MOCK_EMBEDDING_SIZE := 256
 
 
 ## A reply in the structured format the model is asked for.
@@ -39,6 +46,24 @@ func chat(messages: Array, options: Dictionary, response_format := {}) -> Dictio
 		"truncated": truncated,
 		"stats": {"total_ms": 0.0, "load_ms": 0.0, "prompt_tokens": 0, "reply_tokens": 0},
 	}
+
+
+## A cheap stand-in for real embeddings: each word adds to one slot of the
+## vector, so texts sharing words come out similar. Deterministic, no model needed.
+func embed(texts: Array, _model: String, _timeout_sec := 0.0) -> Dictionary:
+	if not embeddings_available:
+		return {"ok": false, "error": "The mock has no embedding model."}
+	var vectors := []
+	for text in texts:
+		embedded_texts.append(text)
+		var v := PackedFloat32Array()
+		v.resize(MOCK_EMBEDDING_SIZE)
+		for raw_word in text.to_lower().split(" ", false):
+			var word: String = raw_word.strip_edges().trim_suffix(".").trim_suffix(",").trim_suffix("?").trim_suffix("'s")
+			if word.length() > 3:
+				v[posmod(hash(word), MOCK_EMBEDDING_SIZE)] += 1.0
+		vectors.append(Array(v))
+	return {"ok": true, "error": "", "embeddings": vectors}
 
 
 ## The messages sent on the most recent chat call.

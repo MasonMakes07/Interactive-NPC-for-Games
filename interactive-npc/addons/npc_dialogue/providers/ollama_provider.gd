@@ -67,6 +67,20 @@ func chat(messages: Array, options: Dictionary, response_format := {}) -> Dictio
 	}
 
 
+func embed(texts: Array, embed_model: String, embed_timeout_sec := 0.0) -> Dictionary:
+	var res: Dictionary = await _request(HTTPClient.METHOD_POST, "/api/embed", {
+		"model": embed_model,
+		"input": texts,
+		"keep_alive": keep_alive,
+	}, embed_timeout_sec if embed_timeout_sec > 0.0 else timeout_sec)
+	if not res.ok:
+		return res
+	var vectors: Array = res.data.get("embeddings", [])
+	if vectors.size() != texts.size():
+		return _fail("Ollama returned %d embeddings for %d texts." % [vectors.size(), texts.size()])
+	return {"ok": true, "error": "", "embeddings": vectors}
+
+
 func cancel() -> void:
 	if _active == null:
 		return

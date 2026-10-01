@@ -24,6 +24,7 @@ enum Status { CONNECTING, READY, ERROR }
 const OllamaProvider := preload("res://addons/npc_dialogue/providers/ollama_provider.gd")
 const PromptBuilder := preload("res://addons/npc_dialogue/prompt_builder.gd")
 const ResponseParser := preload("res://addons/npc_dialogue/response_parser.gd")
+const LoreDB := preload("res://addons/npc_dialogue/lore_db.gd")
 
 ## Project settings and their defaults. Edit them in Project > Project Settings
 ## (turn on "Advanced Settings") under "Npc Dialogue".
@@ -38,7 +39,17 @@ const SETTINGS := {
 	"npc_dialogue/generation/num_predict": 120,
 	"npc_dialogue/conversation/history_turns": 6,
 	"npc_dialogue/world/summary_path": "res://data/world.txt",
+	"npc_dialogue/lore/dir": "res://data/lore",
+	"npc_dialogue/lore/embed_model": "nomic-embed-text",
+	# nomic-embed-text expects these task prefixes; other models may want none.
+	"npc_dialogue/lore/document_prefix": "search_document: ",
+	"npc_dialogue/lore/query_prefix": "search_query: ",
+	"npc_dialogue/lore/top_k": 4,
+	"npc_dialogue/lore/min_similarity": 0.6,
+	"npc_dialogue/lore/relative_margin": 0.08,
+	"npc_dialogue/lore/query_timeout_sec": 1.0,
 }
+const EMBEDDING_CACHE_PATH := "user://npc_dialogue/embedding_cache.json"
 ## Context-window tokens held back as a safety margin, since token counts are estimates.
 const RESERVED_TOKENS := 64
 ## One try plus one retry when the reply doesn't parse; then a fallback line.
@@ -52,6 +63,10 @@ var provider: Node
 ## Shared description of the world, added to every NPC's prompt.
 ## Loaded from the world/summary_path setting; games can also set it directly.
 var world_summary := ""
+## World facts, searched each turn for what this NPC knows. Loaded from the lore/dir setting.
+var lore: LoreDB
+## Where lore embeddings are cached. Set before this node enters the tree; tests use "".
+var embedding_cache_path := EMBEDDING_CACHE_PATH
 
 var _history := {}  # npc_id -> Array of {role, content}
 var _completed_quests := {}  # quest id -> true
@@ -73,6 +88,19 @@ func _ready() -> void:
 	var summary_path: String = setting("npc_dialogue/world/summary_path")
 	if not summary_path.is_empty() and FileAccess.file_exists(summary_path):
 		world_summary = FileAccess.get_file_as_string(summary_path).strip_edges()
+
+	lore = LoreDB.new()
+	lore.embed_model = setting("npc_dialogue/lore/embed_model")
+	lore.document_prefix = setting("npc_dialogue/lore/document_prefix")
+	lore.query_prefix = setting("npc_dialogue/lore/query_prefix")
+	lore.min_similarity = setting("npc_dialogue/lore/min_similarity")
+	lore.relative_margin = setting("npc_dialogue/lore/relative_margin")
+	lore.query_timeout_sec = setting("npc_dialogue/lore/query_timeout_sec")
+	lore.cache_path = embedding_cache_path
+	var lore_dir: String = setting("npc_dialogue/lore/dir")
+	if not lore_dir.is_empty():
+		for problem in lore.load_dir(lore_dir):
+			push_warning(problem)
 
 	if provider == null:
 		var ollama := OllamaProvider.new()
@@ -185,6 +213,12 @@ func _connect_backend() -> void:
 	if res.ok:
 		_set_status(Status.CONNECTING, "Loading model...")
 		res = await provider.warm_up()
+	if res.ok and not lore.entries.is_empty() and not lore.has_embeddings:
+		_set_status(Status.CONNECTING, "Indexing lore...")
+		var indexed: Dictionary = await lore.index(provider)
+		if not indexed.ok:
+			# Not fatal: lore search falls back to matching names.
+			push_warning("Lore search will only match names; couldn't embed lore (%s). Try: ollama pull %s" % [indexed.error, lore.embed_model])
 	if res.ok:
 		_set_status(Status.READY, "")
 	else:
@@ -200,8 +234,23 @@ func _run(req: Request) -> void:
 		context.world = world_summary
 	if not context.has("completed_quests"):
 		context.completed_quests = get_completed_quests()
+
+	# Look up the facts this NPC knows that matter for what the player said.
+	# Callers can pass their own context.lore to skip this.
+	var lore_search := {}
+	if not context.has("lore") and not lore.entries.is_empty():
+		var started := Time.get_ticks_msec()
+		lore_search = await lore.search(provider, req.player_text, req.character, context.completed_quests, setting("npc_dialogue/lore/top_k"))
+		if not lore_search.ok and lore_search.error == "cancelled":
+			_current = null
+			_finish(req, {"ok": false, "error": "cancelled"})
+			return
+		lore_search.ms = Time.get_ticks_msec() - started
+		context.lore = lore_search.results.map(func(r): return r.text)
+
 	var budget: int = setting("npc_dialogue/generation/num_ctx") - setting("npc_dialogue/generation/num_predict") - RESERVED_TOKENS
 	var prompt := PromptBuilder.build(req.character, history, req.player_text, context, budget)
+	prompt.lore_search = lore_search
 
 	var options := {
 		"temperature": setting("npc_dialogue/generation/temperature"),

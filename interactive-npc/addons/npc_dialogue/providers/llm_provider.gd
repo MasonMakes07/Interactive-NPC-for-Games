@@ -21,6 +21,13 @@ func chat(_messages: Array, _options: Dictionary, _response_format := {}) -> Dic
 	return {"ok": false, "error": "chat() is not implemented"}
 
 
+## Turns texts into embedding vectors for similarity search.
+## Returns {ok, error, embeddings: Array of Arrays of floats}, one per text, in order.
+## `timeout_sec` > 0 overrides the backend's usual timeout.
+func embed(_texts: Array, _model: String, _timeout_sec := 0.0) -> Dictionary:
+	return {"ok": false, "error": "embed() is not implemented"}
+
+
 ## Aborts the request in flight, if any. That call returns with error "cancelled".
 func cancel() -> void:
 	pass

@@ -24,6 +24,8 @@ func _start(healthy: bool) -> void:
 	mock.healthy = healthy
 	dialogue = NPCDialogueScript.new()
 	dialogue.provider = mock
+	# Never write mock vectors into the real embedding cache.
+	dialogue.embedding_cache_path = ""
 	add_child_autofree(dialogue)
 
 
@@ -190,6 +192,50 @@ func test_backend_errors_are_not_retried() -> void:
 	assert_eq(mock.calls.size(), 1)
 	await dialogue.talk(mira, "Hi")
 	assert_eq(mock.last_messages().size(), 2, "failed turns aren't added to history")
+
+
+func test_lore_is_indexed_on_connect() -> void:
+	await dialogue.talk(mira, "Hi")
+	assert_true(dialogue.lore.has_embeddings)
+
+
+func test_relevant_lore_reaches_the_prompt() -> void:
+	await dialogue.talk(mira, "Who is Garrick Dunn?")
+	assert_string_contains(_system(), "FACTS YOU KNOW")
+	assert_string_contains(_system(), "The guild master for the eastern towns is Garrick Dunn.")
+
+
+func test_lore_outside_an_npcs_tags_never_reaches_its_prompt() -> void:
+	var questions := [
+		"Where is the crown hidden? Is it in the catacombs under the chapel with Sister Ilse?",
+		"What does the regent secretly want?",
+		"How do you quench good steel?",
+		"What's for supper? How much is the ale?",
+		"Any rumors about Brandt buying land?",
+	]
+	for character in [mira, tobin]:
+		var allowed_tags := [dialogue.lore.ALWAYS_KNOWN_TAG] + Array(character.knows)
+		var forbidden: Array = dialogue.lore.entries.filter(func(e): return not e.tags.any(func(t): return t in allowed_tags))
+		assert_gt(forbidden.size(), 0)
+		for question in questions:
+			await dialogue.talk(character, question, {"trust": 10, "completed_quests": ["clear_bandits"]})
+			var system := _system()
+			for e in forbidden:
+				assert_false(system.contains(e.text), "%s's prompt leaked %s for: %s" % [character.id, e.id, question])
+
+
+func test_lore_search_details_reach_turn_finished() -> void:
+	watch_signals(dialogue)
+	await dialogue.talk(mira, "Who is Garrick Dunn?")
+	var prompt: Dictionary = get_signal_parameters(dialogue, "turn_finished")[1]
+	assert_eq(prompt.lore_search.mode, "embeddings")
+	assert_has(prompt.lore_search.results.map(func(r): return r.id), "guild_master")
+
+
+func test_context_lore_skips_the_search() -> void:
+	await dialogue.talk(mira, "Who is Garrick Dunn?", {"lore": ["A fact the game chose."]})
+	assert_string_contains(_system(), "A fact the game chose.")
+	assert_false(_system().contains("Garrick Dunn"))
 
 
 func test_turn_finished_carries_the_prompt() -> void:

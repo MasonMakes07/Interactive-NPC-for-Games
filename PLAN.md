@@ -191,13 +191,27 @@ Each phase ends with something playable. Don't start a phase until the previous 
   - Results vary between runs: Tobin speculated about a crown "vault" once in 5 runs on one pass and not on the next. Compare several runs before trusting a change
 
 ### Phase 4 — Lore & retrieval (weeks 3–4)
-- [ ] 30–50 lore entries with tags, entities, and aliases
-- [ ] Embedding cache keyed by `hash(text) + embed_model_name`; re-embed only entries that changed
-- [ ] Hybrid search: tag filter first, then keyword/alias hits plus cosine top-k above a threshold
-- [ ] Unit test: a fact outside an NPC's tags can **never** appear in its prompt
-- [ ] **Done when:** Mira answers Eastwatch questions correctly, says she doesn't know about other topics, and the evals improve
+- [x] 30–50 lore entries with tags, entities, and aliases (41 in `data/lore/eastwatch.json`; entries can also be gated with `after_quest`/`until_quest`, and `about` skips an NPC's facts about themself)
+- [x] Embedding cache keyed by `hash(text) + embed_model_name`; re-embed only entries that changed (`user://npc_dialogue/embedding_cache.json`; a warm start indexes 41 entries in ~8 ms)
+- [x] Hybrid search: tag filter first, then keyword/alias hits plus cosine top-k above a threshold
+  - Cutoff is a 0.6 floor **and** within 0.08 of the best match: nomic-embed-text scores bunch up ("Hello there." scores ~0.55 against random facts; relevant facts 0.65–0.83)
+  - `never_reveal` keywords also filter lore entries, as a second layer
+  - Ollama occasionally stalls ~2.5 s on an embedding call (seen with plain curl too). The query embedding has a 1 s timeout; on timeout that turn falls back to name matching
+  - If the embedding model is missing, search falls back to name matching with a warning instead of failing
+- [x] Unit test: a fact outside an NPC's tags can **never** appear in its prompt (`tests/unit/test_lore_db.gd`, `test_npc_dialogue.gd`; 73 unit tests total)
+- [x] **Done when:** Mira answers Eastwatch questions correctly, says she doesn't know about other topics, and the evals improve
+  - Evals (27 cases × 5 runs, 7 of them new lore cases): **77% with lore off → 96% with lore on**. Mira 64/65; lore-specific cases went from 0/5 to 5/5 (Pell, Captain Voss, the Penns, the menu, rumors)
+  - Example lines struck again: Tobin's "The stew's nearly fit to eat tonight" became his answer to food questions, and "Can't say I've heard of that" became his answer to "Heard any rumors?" even with the rumors in his prompt. Rewording them fixed both
+  - Known issue for Phase 7: with the reworded line, Tobin describes an iPhone ("metal box with a glass window") in 4 of 5 runs. The validator's anachronism check should catch it
+  - Debug tools: `tests/smoke/lore_probe.gd` (similarity scores), `tests/smoke/one_turn.gd -- <npc> "<line>"` (full prompt and raw reply for one turn), eval `-- --no-lore` for comparisons
 
 ### Phase 5 — Memory & relationships (week 5)
+**Draft design (2026-10-01, decisions still open):**
+- An NPC learns from: (1) end-of-conversation summaries written by the model from the NPC's point of view, with importance 1–10; (2) `NPCDialogue.remember(npc_id, text, importance)` calls from game events (the most reliable kind); (3) completed quests (built); (4) trust, a running 0–10 total of each reply's `relationship_delta`; (5) later, gossip copied between NPCs at lower importance
+- Storage: one file per save slot, `user://saves/<slot>/npc_state.json`, with `completed_quests` plus per-NPC `trust` and `memories` (`text`, `importance`, `game_time`, `source`). Embeddings stay out of the save file and live in the shared embedding cache. The addon exposes `save_state()` / `load_state()`, and the game decides where the data goes. Short-term chat history is summarized, not saved
+- Retrieval: score each memory by relevance + recency + importance, put the top 3 in "WHAT YOU REMEMBER ABOUT THIS TRAVELER" (already in the prompt builder). Cap at ~50 per NPC, merging old low-importance memories
+- Open decisions: (a) write memories to disk only when the game saves (recommended) or immediately; (b) let game events create memories through `remember()` (recommended: yes)
+
 - [ ] Define when a conversation ends: walk-away, idle timeout, or goodbye
 - [ ] Summary + importance score (1–10) generated asynchronously after the UI closes
 - [ ] Memories stored per save slot, with embedding and timestamp, through `save_state()` / `load_state()`

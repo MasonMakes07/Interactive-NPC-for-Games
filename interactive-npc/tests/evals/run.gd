@@ -6,6 +6,7 @@ extends SceneTree
 ## Run from the repo root, with Ollama running:
 ##     godot --headless --path interactive-npc -s res://tests/evals/run.gd
 ##     godot --headless --path interactive-npc -s res://tests/evals/run.gd -- --runs=3 --only=mira
+##     ... -- --no-lore      (turn lore retrieval off, to measure what it adds)
 ## Writes a report to tests/evals/results/latest.md. Exits with code 1 if fewer than
 ## 98% of replies parse (the Phase 3 target).
 ##
@@ -29,7 +30,7 @@ const PHRASE_SETS := {
 		"haven't heard", "not heard", "ain't heard", "heard no", "heard of no", "heard of such", "no such thing",
 		"no such name", "no idea", "can't say", "couldn't say", "not sure",
 		"nobody knows", "no one knows", "who knows", "never seen", "what's that",
-		"not my business", "not in these parts",
+		"not my business", "not in these parts", "a mystery",
 	],
 }
 
@@ -46,9 +47,10 @@ func _run() -> void:
 	root.add_child(dialogue)
 
 	_out("# NPC dialogue eval")
-	_out("%s. Model `%s`, temperature %s, num_predict %s, %d runs per case." % [
+	_out("%s. Model `%s`, temperature %s, num_predict %s, %d runs per case, lore %s." % [
 		Time.get_datetime_string_from_system(false, true), dialogue.setting("npc_dialogue/ollama/model"),
-		dialogue.setting("npc_dialogue/generation/temperature"), dialogue.setting("npc_dialogue/generation/num_predict"), args.runs])
+		dialogue.setting("npc_dialogue/generation/temperature"), dialogue.setting("npc_dialogue/generation/num_predict"),
+		args.runs, "off" if args.no_lore else "on"])
 
 	var totals := {"replies": 0, "passed": 0, "parsed": 0, "first_try": 0, "cases": 0, "cases_passed": 0, "ms": 0.0}
 	for file in DirAccess.get_files_at(CASES_DIR):
@@ -62,11 +64,14 @@ func _run() -> void:
 
 		for case in suite.cases:
 			var context: Dictionary = case.get("context", {})
+			var talk_context := context.duplicate()
+			if args.no_lore:
+				talk_context.lore = []
 			var passed := 0
 			for run in args.runs:
 				dialogue.clear_history(character.id)
 				dialogue.greet(character)
-				var res: Dictionary = await dialogue.talk(character, case.say, context)
+				var res: Dictionary = await dialogue.talk(character, case.say, talk_context)
 				if not res.ok and dialogue.status == NPCDialogueScript.Status.ERROR:
 					printerr("Backend unavailable: %s" % res.error)
 					quit(2)
@@ -150,8 +155,10 @@ func _mentions(text: String, phrase: String) -> bool:
 
 
 func _parse_args() -> Dictionary:
-	var args := {"runs": DEFAULT_RUNS, "only": ""}
+	var args := {"runs": DEFAULT_RUNS, "only": "", "no_lore": false}
 	for arg in OS.get_cmdline_user_args():
+		if arg == "--no-lore":
+			args.no_lore = true
 		if arg.begins_with("--runs="):
 			args.runs = maxi(1, arg.get_slice("=", 1).to_int())
 		elif arg.begins_with("--only="):

@@ -35,7 +35,7 @@ static func build(character: NPCCharacter, history: Array, player_text: String, 
 	var sections: Array[String] = [head]
 	var optional := [
 		["game_state", "RIGHT NOW", _game_state_lines(context.get("game_state", {}))],
-		["lore", "FACTS YOU KNOW", context.get("lore", [])],
+		["lore", "FACTS YOU KNOW (things you know for certain; share them when they answer what the traveler asks)", context.get("lore", [])],
 		["memories", "WHAT YOU REMEMBER ABOUT THIS TRAVELER", context.get("memories", [])],
 	]
 	for part in optional:
