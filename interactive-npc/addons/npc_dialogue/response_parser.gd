@@ -18,6 +18,34 @@ const SCHEMA := {
 }
 
 
+## What the model returns when summarizing a finished conversation into a memory.
+const MEMORY_SCHEMA := {
+	"type": "object",
+	"properties": {
+		"memory": {"type": "string"},
+		"importance": {"type": "integer", "minimum": 1, "maximum": 10},
+	},
+	"required": ["memory", "importance"],
+}
+
+
+## Parses a memory summary. Returns {ok, error, memory, importance}; importance
+## defaults to 5 and is clamped to 1-10.
+static func parse_memory(text: String) -> Dictionary:
+	var body := _extract_object(text)
+	var json := JSON.new()
+	if body.is_empty() or json.parse(body) != OK or not json.data is Dictionary:
+		return _fail("the summary isn't a JSON object")
+	var memory: Variant = json.data.get("memory")
+	if not memory is String or clean_dialogue(memory).is_empty():
+		return _fail("\"memory\" is missing or empty")
+	var importance := 5
+	var raw_importance: Variant = json.data.get("importance", 5)
+	if raw_importance is int or raw_importance is float:
+		importance = clampi(int(raw_importance), 1, 10)
+	return {"ok": true, "error": "", "memory": clean_dialogue(memory), "importance": importance}
+
+
 ## Returns {ok, error, dialogue, emotion, relationship_delta}. An unknown emotion
 ## becomes "neutral" and the delta is clamped; only missing or empty dialogue fails.
 static func parse(text: String) -> Dictionary:

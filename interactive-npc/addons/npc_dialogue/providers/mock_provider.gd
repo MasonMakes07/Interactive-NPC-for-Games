@@ -23,6 +23,11 @@ var embedded_texts: Array[String] = []
 const MOCK_EMBEDDING_SIZE := 256
 
 
+## A conversation summary in the format the model is asked for.
+static func memory_reply(memory: String, importance := 5) -> String:
+	return JSON.stringify({"memory": memory, "importance": importance})
+
+
 ## A reply in the structured format the model is asked for.
 static func json_reply(dialogue: String, emotion := "neutral", relationship_delta := 0) -> String:
 	return JSON.stringify({"dialogue": dialogue, "emotion": emotion, "relationship_delta": relationship_delta})

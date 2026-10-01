@@ -206,20 +206,24 @@ Each phase ends with something playable. Don't start a phase until the previous 
   - Debug tools: `tests/smoke/lore_probe.gd` (similarity scores), `tests/smoke/one_turn.gd -- <npc> "<line>"` (full prompt and raw reply for one turn), eval `-- --no-lore` for comparisons
 
 ### Phase 5 — Memory & relationships (week 5)
-**Draft design (2026-10-01, decisions still open):**
-- An NPC learns from: (1) end-of-conversation summaries written by the model from the NPC's point of view, with importance 1–10; (2) `NPCDialogue.remember(npc_id, text, importance)` calls from game events (the most reliable kind); (3) completed quests (built); (4) trust, a running 0–10 total of each reply's `relationship_delta`; (5) later, gossip copied between NPCs at lower importance
-- Storage: one file per save slot, `user://saves/<slot>/npc_state.json`, with `completed_quests` plus per-NPC `trust` and `memories` (`text`, `importance`, `game_time`, `source`). Embeddings stay out of the save file and live in the shared embedding cache. The addon exposes `save_state()` / `load_state()`, and the game decides where the data goes. Short-term chat history is summarized, not saved
-- Retrieval: score each memory by relevance + recency + importance, put the top 3 in "WHAT YOU REMEMBER ABOUT THIS TRAVELER" (already in the prompt builder). Cap at ~50 per NPC, merging old low-importance memories
-- Open decisions: (a) write memories to disk only when the game saves (recommended) or immediately; (b) let game events create memories through `remember()` (recommended: yes)
+**Decisions (2026-10-01):** memories are written to disk only when the game saves (reloading an old save makes NPCs forget too), and game events can add memories with `remember()`.
 
-- [ ] Define when a conversation ends: walk-away, idle timeout, or goodbye
-- [ ] Summary + importance score (1–10) generated asynchronously after the UI closes
-- [ ] Memories stored per save slot, with embedding and timestamp, through `save_state()` / `load_state()`
-- [ ] Memory cap per NPC; low-importance old memories are pruned or consolidated
-- [ ] Retrieval scores memories by relevance + recency + importance
-- [ ] Trust and affection values, updated through the clamped `relationship_delta`
-- [ ] Secrets gated by `min_trust`
-- [ ] **Done when:** after save → quit → load, Mira mentions the last visit, and a different save slot doesn't
+- [x] Define when a conversation ends: walk-away, idle timeout, or goodbye (`end_conversation()`, the `conversation/idle_timeout_sec` setting of 120 s, and farewell words in the player's line; the demo's Leave button and tab switches count as walking away)
+- [x] Summary + importance score (1–10) generated asynchronously after the UI closes (first person in the NPC's voice, temperature 0.3, own JSON schema; uses the full conversation transcript, not just the last 6 turns)
+- [x] Memories stored per save slot, with embedding and timestamp, through `save_state()` / `load_state()`
+  - One JSON per slot via `save_to_file()` / `load_from_file()` (demo: `user://saves/slot_N/npc_state.json`), holding completed quests and each NPC's trust, conversation count, and memories. Embeddings aren't saved; they're recomputed on first use
+  - "Timestamp" is the NPC's conversation count, so recency works without a game clock. Swap in game time later if the game has one
+  - `end_all_conversations()` waits for memories still being written; await it before saving
+- [x] Memory cap per NPC; low-importance old memories are pruned or consolidated (50 per NPC; the lowest importance + recency is forgotten. Merging old memories into a summary is still a possible improvement)
+- [x] Retrieval scores memories by relevance + recency + importance (equal weights; relevance scaled 0–1 across the NPC's memories; recency 0.9 per conversation; top 3 reach the prompt; shares the turn's single query embedding with lore search)
+- [x] Trust and affection values, updated through the clamped `relationship_delta` (trust only, 0–10; `starting_trust` on the character sheet, Mira 2 and Tobin 3; at most ±2 per conversation so flattery can't unlock everything at once; the prompt says how the NPC feels, from "you distrust them" to "a close friend")
+- [x] Secrets gated by `min_trust` (tracked trust now feeds this automatically)
+- [x] **Done when:** after save → quit → load, Mira mentions the last visit, and a different save slot doesn't
+  - `tests/smoke/phase5_memory.gd`: 3/3 runs remembered the visit from slot A ("Yeah, you. Wolf spear. Three silvers.") and 3/3 treated the player as a stranger from slot B
+  - At first she remembered 0/3: the memory was in her prompt, but she answered with her example line "Never heard of…". Saying outright "You have met this traveler before and you recognize them" fixed it
+  - Known issue: summaries sometimes add details that didn't happen ("made them promise they'd come back with a sword"), and the NPC then repeats them. Candidates: check summaries against the transcript (Phase 7), or prefer `remember()` for anything that matters
+  - NPCs guess at elapsed time ("Haven't seen you in months") because they have no game clock; passing the time since the last visit as game state would fix it
+  - Evals unchanged at 96% (130/135); 103 unit tests
 
 ### Phase 6 — Game state & actions (week 6)
 - [ ] `context_provider` callable (time of day, quests, inventory, trust)

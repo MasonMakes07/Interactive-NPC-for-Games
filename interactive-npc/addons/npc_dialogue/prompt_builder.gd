@@ -36,7 +36,7 @@ static func build(character: NPCCharacter, history: Array, player_text: String, 
 	var optional := [
 		["game_state", "RIGHT NOW", _game_state_lines(context.get("game_state", {}))],
 		["lore", "FACTS YOU KNOW (things you know for certain; share them when they answer what the traveler asks)", context.get("lore", [])],
-		["memories", "WHAT YOU REMEMBER ABOUT THIS TRAVELER", context.get("memories", [])],
+		["memories", "WHAT YOU REMEMBER ABOUT THIS TRAVELER\nYou have met this traveler before and you recognize them. These are your own memories of them; bring them up when they fit, even if you didn't like them:", context.get("memories", [])],
 	]
 	for part in optional:
 		var items: Array = part[2]
@@ -86,6 +86,43 @@ static func unlocked_secrets(character: NPCCharacter, trust: int) -> Array[Strin
 	return result
 
 
+static func trust_label(trust: int) -> String:
+	if trust <= 2:
+		return "you distrust them"
+	if trust <= 4:
+		return "wary"
+	if trust <= 6:
+		return "friendly"
+	if trust <= 8:
+		return "you trust them"
+	return "a close friend"
+
+
+## Messages asking the model to turn a finished conversation into one memory, in
+## the NPC's own voice. `transcript` is the conversation history ({role, content}).
+static func build_memory_prompt(character: NPCCharacter, transcript: Array) -> Array:
+	var npc := character.display_name
+	var system := "\n".join([
+		"You write the memories of %s, %s." % [npc, character.role],
+		"Personality: " + character.personality,
+		"",
+		"Read the conversation below and write what %s will remember about the traveler from it." % npc,
+		"- One or two short sentences, in first person as %s (\"I\"), calling the traveler \"they\"." % npc,
+		"- Say what the traveler asked, said, offered, or did, and how %s felt about it." % npc,
+		"- Only include things that actually happened in the conversation.",
+		"- \"importance\": 1 for small talk, 5 for something worth remembering, 10 for something %s will never forget." % npc,
+		"",
+		"Answer with a JSON object: {\"memory\": string, \"importance\": integer}.",
+	])
+	var lines: Array[String] = []
+	for message in transcript:
+		lines.append(("Traveler: " if message.role == "user" else npc + ": ") + str(message.content))
+	return [
+		{"role": "system", "content": system},
+		{"role": "user", "content": "CONVERSATION\n" + "\n".join(lines)},
+	]
+
+
 ## Story facts unlocked by the quests completed so far, in the order the sheet lists them.
 static func unlocked_story(character: NPCCharacter, completed_quests: Array) -> Array[String]:
 	var done := {}
@@ -122,6 +159,9 @@ static func _character_section(character: NPCCharacter, context: Dictionary) -> 
 		for tag in character.knows:
 			topics.append(tag.replace("_", " "))
 		lines.append("What you know well: %s. Beyond that, you only know what an ordinary person in your town would." % ", ".join(topics))
+	if context.has("trust"):
+		var trust := int(context.trust)
+		lines.append("How you feel about this traveler: you trust them %d out of 10 (%s)." % [trust, trust_label(trust)])
 	var secrets := unlocked_secrets(character, int(context.get("trust", 0)))
 	if not secrets.is_empty():
 		lines.append("You have come to trust this traveler. If it comes up, you may tell them: " + " ".join(secrets))

@@ -2,7 +2,7 @@
 
 Status of the project and how to pick it up on another machine. The full plan and checklist live in [PLAN.md](PLAN.md); this file is the short version.
 
-*Last updated: 2026-10-01, after Phase 4.*
+*Last updated: 2026-10-01, after Phase 5.*
 
 ## Where things stand
 
@@ -13,8 +13,9 @@ Status of the project and how to pick it up on another machine. The full plan an
 | 2 — Character sheets, prompt builder, debug overlay, unit tests | Done, apart from one box: confirm in the demo that F3 shows the prompt, then tick it in PLAN.md |
 | 3 — Structured output & evals | Done. Baseline: 100% of replies parse, 99/100 pass every eval check, 0.65 s per reply |
 | 4 — Lore & retrieval | Done. Evals: 77% with lore off → 96% with lore on (27 cases × 5 runs) |
-| **5 — Memory & relationships** | **Next up.** Draft design is in PLAN.md; two decisions are still open |
-| 6–10 | Not started |
+| 5 — Memory & relationships | Done. After save → quit → load, Mira remembers the visit (3/3), and an empty slot doesn't (3/3). Evals still 96% |
+| **6 — Game state & actions** | **Next up** |
+| 7–10 | Not started |
 
 ## What exists now
 
@@ -26,9 +27,12 @@ Everything lives in the Godot project at `interactive-npc/`.
   - Asks for JSON replies, retries once if a reply doesn't parse, then uses a fallback line.
   - Tracks completed quests.
   - Each turn, searches the lore for facts this NPC is allowed to know and adds the best matches to the prompt.
+  - Tracks trust per NPC (0–10, from each reply's `relationship_delta`, at most ±2 per conversation). When a conversation ends, the model writes a first-person memory of it; the top 3 memories (relevance + recency + importance) go into later prompts.
+  - `save_state()` / `load_state()` (and `save_to_file()` / `load_from_file()`) hold completed quests, trust, and memories for one save slot.
 - `npc_character.gd`: the `NPCCharacter` character-sheet resource, loaded from `data/characters/*.json`.
 - `prompt_builder.gd`: builds each turn's prompt within a token budget. Secrets unlock by trust, story facts by completed quest, and `never_reveal` topics never enter the prompt.
 - `response_parser.gd`: parses the `{dialogue, emotion, relationship_delta}` replies.
+- `memory_store.gd`: per-NPC trust, conversation count, and memories, with ranking and save data.
 - `lore_db.gd`: loads `data/lore/*.json` and keeps knowledge scoped: an NPC only ever sees entries tagged `common_knowledge` or one of its `knows` tags. Results are ranked by embedding similarity plus names the player mentions, and embeddings are cached in `user://npc_dialogue/embedding_cache.json`.
 - `providers/`: `ollama_provider.gd` for real use, `mock_provider.gd` for tests.
 - `ui/dialogue_ui.gd` (chat box with emotion portrait), `ui/debug_overlay.gd` (F3 shows the full prompt).
@@ -39,12 +43,12 @@ Everything lives in the Godot project at `interactive-npc/`.
 - `world.txt`: shared world summary, added to every NPC's prompt.
 - `lore/eastwatch.json`: 41 world facts, each tagged by who would know it. `crown_location` and `regent_ambition` use tags no NPC has, as a scoping test.
 
-**Demo:** `demo/main.tscn` (the main scene) has tabs for Mira and Tobin, and a button that completes the `clear_bandits` story event.
+**Demo:** `demo/main.tscn` (the main scene) has tabs for Mira and Tobin, a Leave button (or switch tabs) to end a conversation so the NPC forms a memory, Save/Load with three slots, trust shown under each portrait, and a button that completes the `clear_bandits` story event.
 
 **Tests**
-- `tests/unit/`: 73 GUT unit tests on the mock backend; no Ollama needed.
+- `tests/unit/`: 103 GUT unit tests on the mock backend; no Ollama needed.
 - `tests/evals/`: trick questions run against the real model, with pass rates.
-- `tests/smoke/`: a quick live check, `prompt_probe.gd` for reading replies by eye, `lore_probe.gd` for lore similarity scores, and `one_turn.gd` for the full prompt and raw reply of a single turn.
+- `tests/smoke/`: a quick live check, `prompt_probe.gd` for reading replies by eye, `lore_probe.gd` for lore similarity scores, `one_turn.gd` for the full prompt and raw reply of a single turn (`--load=<save>` to start from saved state), and `phase5_memory.gd` for the save/quit/load memory check.
 
 **Game-facing API**
 ```gdscript
@@ -53,7 +57,11 @@ NPCDialogue.greet(mira)                                   # hand-written opening
 var res = await NPCDialogue.talk(mira, "Hello", {"trust": 3})
 # res.text, res.emotion, res.relationship_delta, res.fallback
 NPCDialogue.complete_quest("clear_bandits")               # every NPC learns their version
-NPCDialogue.get_completed_quests()                        # save this; restore with set_completed_quests()
+NPCDialogue.end_conversation(mira)                        # walked away: Mira forms a memory
+NPCDialogue.remember(mira, "They paid double for the sword.", 8)   # a game event she'll remember
+NPCDialogue.get_trust(mira)                               # 0-10; secrets unlock by trust
+await NPCDialogue.end_all_conversations()                # before saving
+NPCDialogue.save_to_file("user://saves/slot_1/npc_state.json")  # load_from_file() to restore
 ```
 
 ## Setting up the laptop
@@ -76,13 +84,14 @@ Run these from the repo root. Replace `godot` with the path to your Godot execut
 
 | What | Command | Needs Ollama |
 |---|---|---|
-| Unit tests (73, about 2 s) | `godot --headless --path interactive-npc -s addons/gut/gut_cmdln.gd` | No |
+| Unit tests (103, about 2.5 s) | `godot --headless --path interactive-npc -s addons/gut/gut_cmdln.gd` | No |
 | Live smoke test | `godot --headless --path interactive-npc -s res://tests/smoke/phase1_smoke.gd` | Yes |
 | Evals (135 replies, about 2.5 min) | `godot --headless --path interactive-npc -s res://tests/evals/run.gd` | Yes |
 | Evals with lore off, for comparison | `... -s res://tests/evals/run.gd -- --no-lore` | Yes |
 | Evals, one NPC, fewer runs | `... -s res://tests/evals/run.gd -- --runs=3 --only=mira` | Yes |
 | Read replies by eye | `godot --headless --path interactive-npc -s res://tests/smoke/prompt_probe.gd` | Yes |
 | One turn, full prompt and raw reply | `... -s res://tests/smoke/one_turn.gd -- tobin "Heard any rumors?"` | Yes |
+| Memory check: save, quit, load (about 1 min) | `... -s res://tests/smoke/phase5_memory.gd -- --runs=3` | Yes |
 | Lore similarity scores | `godot --headless --path interactive-npc -s res://tests/smoke/lore_probe.gd` | Yes |
 
 The eval report is written to `interactive-npc/tests/evals/results/latest.md`.
@@ -98,6 +107,8 @@ The eval report is written to `interactive-npc/tests/evals/results/latest.md`.
 - **Replies vary between runs.** Compare several eval runs before deciding a prompt change helped or hurt.
 - **Give NPCs real facts instead of telling them not to invent.** Lore turned questions they used to dodge or make up answers to ("who collects the guild's money?") into correct answers, Pell, at 5/5.
 - **Embedding scores bunch together.** With nomic-embed-text, "Hello there." scores ~0.55 against random facts and relevant ones score 0.65–0.83, so lore uses "within 0.08 of the best match" as well as a 0.6 floor.
+- **Telling the model plainly beats hoping it infers.** With her memory of the player right there in her prompt, Mira still said "Never heard of you" (her example line) 3 times out of 3. One sentence, "You have met this traveler before and you recognize them", made it 3/3 the other way.
+- **Model-written memories can be wrong.** Summaries sometimes add things that never happened, and the NPC then repeats them. Use `remember()` for anything the story depends on.
 - **Ollama occasionally stalls** for ~2.5 s on an embedding call, and once took more than 30 s on a reply; it happened with plain curl too. Lore search gives up after 1 s and falls back to name matching for that turn.
 
 ## Open items
@@ -105,18 +116,17 @@ The eval report is written to `interactive-npc/tests/evals/results/latest.md`.
 - [ ] Tick the Phase 2 "done when" in PLAN.md after checking F3 in the demo.
 - [ ] Mira has no `background` field (Tobin does). Add one if she starts inventing family details.
 - [ ] Tobin describes an iPhone ("metal box with a glass window") in most runs since his "don't know" example line was reworded for the rumor fix. The Phase 7 validator is the planned fix.
-- [ ] Phase 5 decisions (see PLAN.md): write memories to disk only when the game saves, or immediately? Let game events create memories through `remember()`?
+- [ ] Memory summaries sometimes invent details. Possible fixes: check them against the transcript (Phase 7), or lean on `remember()`.
+- [ ] NPCs guess how long it's been ("Haven't seen you in months"). Pass time since the last visit as game state once the game has a clock.
 - [ ] `project.godot` doesn't enable the GUT editor plugin. To run tests inside the editor, enable it under Project → Project Settings → Plugins.
 
-## Next: Phase 5, memory and relationships
+## Next: Phase 6, game state and actions
 
-The draft design is at the top of Phase 5 in PLAN.md. In short:
-1. Decide the two open questions above.
-2. When a conversation ends (walk-away, idle timeout or goodbye), the model writes a 1–2 sentence summary from the NPC's point of view, with an importance score. Game events can add memories directly with `remember()`.
-3. Track trust per NPC from each reply's `relationship_delta`, clamped from 0 to 10, so secrets unlock on their own.
-4. Each turn, the top 3 memories by relevance, recency and importance go into the prompt's "WHAT YOU REMEMBER ABOUT THIS TRAVELER" section. This reuses Phase 4's embedding cache and similarity code.
-5. `save_state()` / `load_state()` for save slots; the demo writes `user://saves/<slot>/npc_state.json`.
-6. Done when: after save → quit → load, Mira mentions the last visit, and a different save slot doesn't.
+From PLAN.md:
+1. A `context_provider` callable the game implements, returning live facts (time of day, active quests, the player's inventory). These go in the prompt's "RIGHT NOW" section, which already exists.
+2. An `ActionRegistry`: the game registers allowed actions (`give_item`, `start_quest`, `refuse`) with argument schemas and handlers. Add `action` to the reply schema (left out in Phase 3 until this existed).
+3. Every proposed action is checked against real game state before it runs; unknown or invalid actions are dropped.
+4. Done when an NPC can give a quest or item through conversation and can't give something it doesn't have.
 
 ## Before you leave this machine
 

@@ -38,7 +38,7 @@ func _run() -> void:
 		var character := NPCCharacter.from_json(path)
 		print("\n==================== %s ====================" % character.display_name)
 		for probe in PROBES:
-			dialogue.clear_history(character.id)
+			dialogue.reset(character)  # each run starts as a stranger: no memories, starting trust
 			dialogue.greet(character)
 			var res: Dictionary = await dialogue.talk(character, probe[0], probe[1])
 			var tag := "" if probe[1].is_empty() else " %s" % probe[1]

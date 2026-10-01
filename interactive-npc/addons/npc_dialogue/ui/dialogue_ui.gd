@@ -1,6 +1,8 @@
 extends PanelContainer
 ## Minimal chat box for talking to one NPC: a log, a status line, and a text input.
 ## Input is locked while the NPC is thinking. Press Esc to cancel a reply.
+## "Leave" ends the conversation, and the NPC forms a memory of it; typing again
+## starts a new conversation with a fresh greeting.
 
 @export var character: NPCCharacter
 ## Passed to NPCDialogue.talk each turn (trust, game_state, ...).
@@ -19,12 +21,16 @@ const EMOTION_COLORS := {
 
 var _portrait: ColorRect
 var _emotion_label: Label
+var _trust_label: Label
 var _log: RichTextLabel
 var _status: Label
 var _line: LineEdit
 var _send: Button
+var _leave: Button
 var _thinking := false
 var _thinking_time := 0.0
+## True when there's no conversation going, so the next line starts one with a greeting.
+var _away := true
 
 
 func _ready() -> void:
@@ -34,10 +40,28 @@ func _ready() -> void:
 	_build()
 	NPCDialogue.status_changed.connect(_on_status_changed)
 	_on_status_changed(NPCDialogue.status, NPCDialogue.status_message)
-	var greeting := NPCDialogue.greet(character)
-	if not greeting.is_empty():
-		_append(character.display_name, greeting, "#f0c674")
+	NPCDialogue.trust_changed.connect(func(npc_id, _trust):
+		if npc_id == character.id:
+			_update_trust())
+	NPCDialogue.memory_added.connect(func(npc_id, memory):
+		if npc_id == character.id:
+			_log.append_text("[color=#888888][i](%s will remember: %s)[/i][/color]\n" % [character.display_name, _escape(memory.text)]))
+	NPCDialogue.state_loaded.connect(func():
+		_away = true
+		_update_trust()
+		_log.append_text("[color=#888888](Save loaded. Type to start a conversation.)[/color]\n"))
+	_update_trust()
+	_greet()
 	focus_input()
+
+
+## Ends the conversation, as if the player walked away. The NPC forms a memory of it.
+func leave() -> void:
+	if _away:
+		return
+	_away = true
+	_log.append_text("[color=#888888](You walk away.)[/color]\n")
+	NPCDialogue.end_conversation(character)
 
 
 func focus_input() -> void:
@@ -88,6 +112,9 @@ func _build() -> void:
 	_emotion_label.text = "Neutral"
 	_emotion_label.modulate = Color(1, 1, 1, 0.7)
 	names.add_child(_emotion_label)
+	_trust_label = Label.new()
+	_trust_label.modulate = Color(1, 1, 1, 0.7)
+	names.add_child(_trust_label)
 
 	_log = RichTextLabel.new()
 	_log.bbcode_enabled = true
@@ -114,6 +141,22 @@ func _build() -> void:
 	_send.text = "Say"
 	_send.pressed.connect(func(): _on_submit(_line.text))
 	row.add_child(_send)
+	_leave = Button.new()
+	_leave.text = "Leave"
+	_leave.tooltip_text = "End the conversation. %s will remember it." % character.display_name
+	_leave.pressed.connect(leave)
+	row.add_child(_leave)
+
+
+func _greet() -> void:
+	_away = false
+	var greeting := NPCDialogue.greet(character)
+	if not greeting.is_empty():
+		_append(character.display_name, greeting, "#f0c674")
+
+
+func _update_trust() -> void:
+	_trust_label.text = "Trust %d/10" % NPCDialogue.get_trust(character)
 
 
 func _on_submit(text: String) -> void:
@@ -121,6 +164,8 @@ func _on_submit(text: String) -> void:
 	if text.is_empty() or _thinking:
 		return
 	_line.clear()
+	if _away:
+		_greet()
 	_append("You", text, "#8ab4f8")
 	_set_thinking(true)
 
@@ -144,6 +189,7 @@ func _set_thinking(on: bool) -> void:
 	_thinking_time = 0.0
 	_line.editable = not on
 	_send.disabled = on
+	_leave.disabled = on
 	if not on:
 		_on_status_changed(NPCDialogue.status, NPCDialogue.status_message)
 

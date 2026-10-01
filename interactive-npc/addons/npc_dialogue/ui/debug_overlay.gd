@@ -51,6 +51,13 @@ func _on_turn_finished(npc_id: StringName, prompt: Dictionary, result: Dictionar
 			"   warning: " + search.error if not search.error.is_empty() else ""])
 		for r in search.results:
 			lines.append("  %.2f %s%s" % [r.similarity, r.id, "  [named]" if r.name_match else ""])
+	var recalled: Array = prompt.get("memory_search", [])
+	if not recalled.is_empty():
+		lines.append("Memories recalled (score = relevance + recency + importance/10):")
+		for m in recalled:
+			lines.append("  %.2f = %.2f + %.2f + %.1f  %s" % [m.score, m.relevance, m.recency, m.importance / 10.0, m.text])
+	if result.ok:
+		lines.append("Trust now: %d/10" % result.trust)
 	lines.append("Estimated prompt: ~%d of %d budget tokens" % [prompt.estimated_tokens, prompt.budget_tokens])
 	lines.append("Dropped to fit: %s" % prompt.dropped)
 	for message in prompt.messages:

@@ -105,7 +105,7 @@ func index(provider: Node) -> Dictionary:
 			has_embeddings = false
 			return {"ok": false, "error": res.error, "embedded": 0}
 		for i in missing.size():
-			var vector := _unit(res.embeddings[i])
+			var vector := unit_vector(res.embeddings[i])
 			_vectors[missing[i].id] = vector
 			cache[missing[i].key] = Marshalls.raw_to_base64(vector.to_byte_array())
 
@@ -152,25 +152,34 @@ func allowed_entries(character: NPCCharacter, completed_quests: Array) -> Array[
 ## is allowed to know. Returns {ok, error, mode, results}, where mode is
 ## "embeddings" or "names" and each result is {id, text, similarity, name_match, score}.
 func search(provider: Node, query: String, character: NPCCharacter, completed_quests: Array, top_k: int) -> Dictionary:
-	var candidates := allowed_entries(character, completed_quests)
-	var mode := "names"
-	var error := ""
-	var query_vector := PackedFloat32Array()
-	if has_embeddings and not candidates.is_empty():
-		var res: Dictionary = await provider.embed([query_prefix + query], embed_model, query_timeout_sec)
-		if res.ok:
-			query_vector = _unit(res.embeddings[0])
-			mode = "embeddings"
-		elif res.error == "cancelled":
-			return {"ok": false, "error": "cancelled", "mode": mode, "results": []}
-		else:
-			error = res.error
+	var embedded: Dictionary = await embed_query(provider, query)
+	if embedded.error == "cancelled":
+		return {"ok": false, "error": "cancelled", "mode": "names", "results": []}
+	return rank(embedded.vector, query, character, completed_quests, top_k, embedded.error)
 
+
+## Embeds what the player said, for rank() and for memory search. Returns
+## {ok, error, vector}; vector is empty when embeddings aren't available or the
+## call failed or timed out.
+func embed_query(provider: Node, query: String) -> Dictionary:
+	if not has_embeddings:
+		return {"ok": false, "error": "", "vector": PackedFloat32Array()}
+	var res: Dictionary = await provider.embed([query_prefix + query], embed_model, query_timeout_sec)
+	if not res.ok:
+		return {"ok": false, "error": res.error, "vector": PackedFloat32Array()}
+	return {"ok": true, "error": "", "vector": unit_vector(res.embeddings[0])}
+
+
+## Ranks this NPC's allowed entries against an already-embedded query. An empty
+## query_vector means name matching only. See search() for the result format.
+func rank(query_vector: PackedFloat32Array, query: String, character: NPCCharacter, completed_quests: Array, top_k: int, error := "") -> Dictionary:
+	var candidates := allowed_entries(character, completed_quests)
+	var mode := "names" if query_vector.is_empty() else "embeddings"
 	var similarities := {}
 	var best := -1.0
 	if mode == "embeddings":
 		for e in candidates:
-			similarities[e.id] = _dot(query_vector, _vectors.get(e.id, PackedFloat32Array()))
+			similarities[e.id] = dot(query_vector, _vectors.get(e.id, PackedFloat32Array()))
 			best = maxf(best, similarities[e.id])
 	var cutoff := maxf(min_similarity, best - relative_margin)
 
@@ -237,7 +246,7 @@ func _save_cache(cache: Dictionary) -> void:
 	file.close()
 
 
-static func _unit(values: Array) -> PackedFloat32Array:
+static func unit_vector(values: Array) -> PackedFloat32Array:
 	var v := PackedFloat32Array(values)
 	var length := 0.0
 	for x in v:
@@ -249,7 +258,7 @@ static func _unit(values: Array) -> PackedFloat32Array:
 	return v
 
 
-static func _dot(a: PackedFloat32Array, b: PackedFloat32Array) -> float:
+static func dot(a: PackedFloat32Array, b: PackedFloat32Array) -> float:
 	if a.size() != b.size():
 		return 0.0
 	var total := 0.0

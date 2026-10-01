@@ -31,6 +31,8 @@ extends Resource
 ## Each entry: {"topic": String, "keywords": Array}. Never put in the prompt;
 ## only the validator (Phase 7) uses these.
 @export var never_reveal: Array[Dictionary] = []
+## How much this NPC trusts a stranger, 0-10. -1 uses the memory/starting_trust setting.
+@export var starting_trust := -1
 @export var greeting_lines: Array[String] = []
 @export var fallback_lines: Array[String] = []
 @export var inventory_ref := ""
@@ -78,4 +80,5 @@ static func from_json(path: String) -> NPCCharacter:
 	c.greeting_lines.assign(data.get("greeting_lines", []))
 	c.fallback_lines.assign(data.get("fallback_lines", []))
 	c.inventory_ref = data.get("inventory_ref", "")
+	c.starting_trust = int(data.get("starting_trust", -1))
 	return c
