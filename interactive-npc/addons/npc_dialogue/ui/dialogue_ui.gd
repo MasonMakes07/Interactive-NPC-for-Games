@@ -21,7 +21,6 @@ const EMOTION_COLORS := {
 
 var _portrait: ColorRect
 var _emotion_label: Label
-var _trust_label: Label
 var _log: RichTextLabel
 var _status: Label
 var _line: LineEdit
@@ -40,17 +39,12 @@ func _ready() -> void:
 	_build()
 	NPCDialogue.status_changed.connect(_on_status_changed)
 	_on_status_changed(NPCDialogue.status, NPCDialogue.status_message)
-	NPCDialogue.trust_changed.connect(func(npc_id, _trust):
-		if npc_id == character.id:
-			_update_trust())
 	NPCDialogue.memory_added.connect(func(npc_id, memory):
 		if npc_id == character.id:
 			_log.append_text("[color=#888888][i](%s will remember: %s)[/i][/color]\n" % [character.display_name, _escape(memory.text)]))
 	NPCDialogue.state_loaded.connect(func():
 		_away = true
-		_update_trust()
 		_log.append_text("[color=#888888](Save loaded. Type to start a conversation.)[/color]\n"))
-	_update_trust()
 	_greet()
 	focus_input()
 
@@ -112,9 +106,6 @@ func _build() -> void:
 	_emotion_label.text = "Neutral"
 	_emotion_label.modulate = Color(1, 1, 1, 0.7)
 	names.add_child(_emotion_label)
-	_trust_label = Label.new()
-	_trust_label.modulate = Color(1, 1, 1, 0.7)
-	names.add_child(_trust_label)
 
 	_log = RichTextLabel.new()
 	_log.bbcode_enabled = true
@@ -153,10 +144,6 @@ func _greet() -> void:
 	var greeting := NPCDialogue.greet(character)
 	if not greeting.is_empty():
 		_append(character.display_name, greeting, "#f0c674")
-
-
-func _update_trust() -> void:
-	_trust_label.text = "Trust %d/10" % NPCDialogue.get_trust(character)
 
 
 func _on_submit(text: String) -> void:

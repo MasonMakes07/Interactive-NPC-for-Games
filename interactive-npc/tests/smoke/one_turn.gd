@@ -3,7 +3,7 @@ extends SceneTree
 ## full prompt, and the raw reply. For debugging a single bad answer.
 ## Run from the repo root, with Ollama running:
 ##     godot --headless --path interactive-npc -s res://tests/smoke/one_turn.gd -- tobin "Heard any rumors?"
-## Add --load=<save file> to start from saved NPC state (memories, trust, quests).
+## Add --load=<save file> to start from saved NPC state (memories, quests).
 
 const NPCDialogueScript := preload("res://addons/npc_dialogue/npc_dialogue.gd")
 

@@ -2,7 +2,7 @@ extends Control
 ## Demo: two NPCs built from the character sheets in data/characters/.
 ## Switch tabs to talk to each one; switching away counts as walking away, so the
 ## NPC forms a memory of the conversation. Save and load slots keep what NPCs
-## remember and how much they trust you. Press F3 to see the prompt the model received.
+## remember. Press F3 to see the prompt the model received.
 
 const DialogueUI := preload("res://addons/npc_dialogue/ui/dialogue_ui.gd")
 const DebugOverlay := preload("res://addons/npc_dialogue/ui/debug_overlay.gd")

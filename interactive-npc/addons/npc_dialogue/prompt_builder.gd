@@ -86,18 +86,6 @@ static func unlocked_secrets(character: NPCCharacter, trust: int) -> Array[Strin
 	return result
 
 
-static func trust_label(trust: int) -> String:
-	if trust <= 2:
-		return "you distrust them"
-	if trust <= 4:
-		return "wary"
-	if trust <= 6:
-		return "friendly"
-	if trust <= 8:
-		return "you trust them"
-	return "a close friend"
-
-
 ## Messages asking the model to turn a finished conversation into one memory, in
 ## the NPC's own voice. `transcript` is the conversation history ({role, content}).
 static func build_memory_prompt(character: NPCCharacter, transcript: Array) -> Array:
@@ -159,9 +147,6 @@ static func _character_section(character: NPCCharacter, context: Dictionary) -> 
 		for tag in character.knows:
 			topics.append(tag.replace("_", " "))
 		lines.append("What you know well: %s. Beyond that, you only know what an ordinary person in your town would." % ", ".join(topics))
-	if context.has("trust"):
-		var trust := int(context.trust)
-		lines.append("How you feel about this traveler: you trust them %d out of 10 (%s)." % [trust, trust_label(trust)])
 	var secrets := unlocked_secrets(character, int(context.get("trust", 0)))
 	if not secrets.is_empty():
 		lines.append("You have come to trust this traveler. If it comes up, you may tell them: " + " ".join(secrets))

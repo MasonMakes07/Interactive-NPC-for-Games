@@ -2,7 +2,7 @@ extends Node
 ## Autoload "NPCDialogue": the addon's entry point.
 ## Queues requests to the model (Ollama generates one reply at a time), keeps
 ## short-term history per NPC, builds each prompt with PromptBuilder, and tracks
-## what NPCs remember about the player and how much they trust them.
+## what NPCs remember about the player.
 ##
 ## Usage:
 ##     var mira := NPCCharacter.from_json("res://data/characters/mira.json")
@@ -20,7 +20,6 @@ signal request_failed(npc_id: StringName, error: String)
 signal turn_finished(npc_id: StringName, prompt: Dictionary, result: Dictionary)
 ## Emitted when the game marks a quest or key story event complete.
 signal quest_completed(quest_id: String)
-signal trust_changed(npc_id: StringName, trust: int)
 ## Emitted when an NPC forms a memory, from a finished conversation or remember().
 signal memory_added(npc_id: StringName, memory: Dictionary)
 ## Emitted after load_state() replaces everything NPCs knew about the player.
@@ -61,11 +60,6 @@ const SETTINGS := {
 	"npc_dialogue/memory/top_k": 3,
 	"npc_dialogue/memory/max_per_npc": 50,
 	"npc_dialogue/memory/recency_decay": 0.9,
-	# Trust (0-10) for NPCs whose sheet doesn't set starting_trust.
-	"npc_dialogue/memory/starting_trust": 3,
-	# Most trust can move, up or down, in one conversation, so a few flattering
-	# lines can't unlock every secret at once.
-	"npc_dialogue/memory/max_trust_change_per_conversation": 2,
 }
 const EMBEDDING_CACHE_PATH := "user://npc_dialogue/embedding_cache.json"
 const SAVE_VERSION := 1
@@ -87,13 +81,13 @@ var provider: Node
 var world_summary := ""
 ## World facts, searched each turn for what this NPC knows. Loaded from the lore/dir setting.
 var lore: LoreDB
-## What NPCs remember about the player and how much they trust them (per save slot).
+## What NPCs remember about the player (per save slot).
 var memory: MemoryStore
 ## Where lore embeddings are cached. Set before this node enters the tree; tests use "".
 var embedding_cache_path := EMBEDDING_CACHE_PATH
 
 var _history := {}  # npc_id -> Array of {role, content}, the last few turns
-var _conversations := {}  # npc_id -> {character, transcript, trust_change, last_activity_ms}
+var _conversations := {}  # npc_id -> {character, transcript, last_activity_ms}
 var _completed_quests := {}  # quest id -> true
 var _queue: Array[Request] = []
 var _current: Request
@@ -159,8 +153,8 @@ func _process(delta: float) -> void:
 
 ## Sends the player's line to an NPC and waits for the reply.
 ## `context` is passed to PromptBuilder.build (trust, game_state, lore, memories);
-## anything left out is filled in: tracked trust, retrieved lore and memories.
-## Returns {ok, error, text, emotion, relationship_delta, trust, fallback, attempts,
+## lore and memories are retrieved automatically unless the context provides them.
+## Returns {ok, error, text, emotion, relationship_delta, fallback, attempts,
 ## raw_replies, stats}. `fallback` is true when the model's reply never parsed and
 ## `text` is one of the character's fallback lines instead.
 ## Saying goodbye ("bye", "farewell", ...) ends the conversation after the reply.
@@ -234,17 +228,7 @@ func remember(character: NPCCharacter, text: String, importance := 5) -> Diction
 	return added
 
 
-func get_trust(character: NPCCharacter) -> int:
-	_ensure_npc(character)
-	return memory.trust(character.id)
-
-
-func set_trust(character: NPCCharacter, value: int) -> void:
-	_ensure_npc(character)
-	trust_changed.emit(character.id, memory.set_trust(character.id, value))
-
-
-## Forgets everything this NPC knows about the player: conversation, memories, trust.
+## Forgets everything this NPC knows about the player: conversation and memories.
 func reset(character: NPCCharacter) -> void:
 	_history.erase(character.id)
 	_conversations.erase(character.id)
@@ -292,7 +276,7 @@ func set_completed_quests(quest_ids: Array) -> void:
 
 
 ## Everything NPCs know about the player, for the game's save file: completed
-## quests, and each NPC's trust and memories. Open conversations aren't included,
+## quests and each NPC's memories. Open conversations aren't included,
 ## so await end_all_conversations() first.
 func save_state() -> Dictionary:
 	return {"version": SAVE_VERSION, "completed_quests": get_completed_quests(), "npcs": memory.to_dict()}
@@ -401,8 +385,6 @@ func _run(req: Request) -> void:
 		context.world = world_summary
 	if not context.has("completed_quests"):
 		context.completed_quests = get_completed_quests()
-	if not context.has("trust"):
-		context.trust = memory.trust(npc_id)
 
 	# One embedding of what the player said serves both lore and memory search.
 	# Callers can pass their own context.lore or context.memories to skip either.
@@ -467,8 +449,6 @@ func _run(req: Request) -> void:
 			res.relationship_delta = 0
 		_add_to_history(req.character, {"role": "user", "content": prompt.player_text})
 		_add_to_history(req.character, {"role": "assistant", "content": res.text})
-		_apply_trust_change(req.character, res.relationship_delta)
-		res.trust = memory.trust(npc_id)
 	turn_finished.emit(npc_id, prompt, res)
 	_finish(req, res)
 	if res.ok and _farewell.search(req.player_text) != null:
@@ -505,13 +485,12 @@ func _summarize(req: Request) -> void:
 
 
 func _ensure_npc(character: NPCCharacter) -> void:
-	var starting: int = character.starting_trust if character.starting_trust >= 0 else setting("npc_dialogue/memory/starting_trust")
-	memory.ensure(character.id, starting)
+	memory.ensure(character.id)
 
 
 func _touch_conversation(character: NPCCharacter) -> Dictionary:
 	if not _conversations.has(character.id):
-		_conversations[character.id] = {"character": character, "transcript": [], "trust_change": 0, "last_activity_ms": 0}
+		_conversations[character.id] = {"character": character, "transcript": [], "last_activity_ms": 0}
 	var conversation: Dictionary = _conversations[character.id]
 	conversation.last_activity_ms = Time.get_ticks_msec()
 	return conversation
@@ -528,22 +507,6 @@ func _add_to_history(character: NPCCharacter, message: Dictionary) -> void:
 	transcript.append(message)
 	while transcript.size() > MAX_TRANSCRIPT:
 		transcript.pop_front()
-
-
-## Applies a reply's relationship_delta, limited to the per-conversation maximum.
-func _apply_trust_change(character: NPCCharacter, delta: int) -> void:
-	if delta == 0:
-		return
-	var conversation := _touch_conversation(character)
-	var cap: int = setting("npc_dialogue/memory/max_trust_change_per_conversation")
-	var total := clampi(conversation.trust_change + delta, -cap, cap)
-	var applied: int = total - conversation.trust_change
-	conversation.trust_change = total
-	if applied != 0:
-		var before := memory.trust(character.id)
-		var after := memory.set_trust(character.id, before + applied)
-		if after != before:
-			trust_changed.emit(character.id, after)
 
 
 func _fallback_line(character: NPCCharacter) -> String:

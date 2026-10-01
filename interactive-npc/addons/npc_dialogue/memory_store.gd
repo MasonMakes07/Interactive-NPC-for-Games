@@ -1,6 +1,6 @@
 extends RefCounted
-## What each NPC remembers about the player, and how much they trust them. This is
-## the state that belongs to a save slot: NPCDialogue.save_state() and load_state()
+## What each NPC remembers about the player. This is the state that belongs to a
+## save slot: NPCDialogue.save_state() and load_state()
 ## read and write it through to_dict() and from_dict().
 ##
 ## A memory is {text, importance (1-10), conversation, source}. Memories are
@@ -12,8 +12,6 @@ extends RefCounted
 
 const LoreDB := preload("res://addons/npc_dialogue/lore_db.gd")
 
-const MAX_TRUST := 10
-
 var max_memories := 50
 ## How much a memory fades per conversation since it formed (1.0 = never fades).
 var recency_decay := 0.9
@@ -21,7 +19,7 @@ var embed_model := ""
 var document_prefix := ""
 var embed_timeout_sec := 2.0
 
-var _npcs := {}  # npc id -> {trust: int, conversations: int, memories: Array}
+var _npcs := {}  # npc id -> {conversations: int, memories: Array}
 var _vectors := {}  # sha256(model + text) -> PackedFloat32Array. Rebuilt as needed, never saved.
 
 
@@ -29,20 +27,11 @@ func has_npc(npc_id: String) -> bool:
 	return _npcs.has(npc_id)
 
 
-## The NPC's state, created with `starting_trust` the first time it's needed.
-func ensure(npc_id: String, starting_trust: int) -> Dictionary:
+## The NPC's state, created the first time it's needed.
+func ensure(npc_id: String) -> Dictionary:
 	if not _npcs.has(npc_id):
-		_npcs[npc_id] = {"trust": clampi(starting_trust, 0, MAX_TRUST), "conversations": 0, "memories": []}
+		_npcs[npc_id] = {"conversations": 0, "memories": []}
 	return _npcs[npc_id]
-
-
-func trust(npc_id: String) -> int:
-	return _npcs[npc_id].trust if _npcs.has(npc_id) else 0
-
-
-func set_trust(npc_id: String, value: int) -> int:
-	_npcs[npc_id].trust = clampi(value, 0, MAX_TRUST)
-	return _npcs[npc_id].trust
 
 
 func memories(npc_id: String) -> Array:
@@ -143,7 +132,6 @@ func from_dict(data: Dictionary) -> bool:
 				"source": str(m.get("source", "conversation")),
 			})
 		loaded[str(npc_id)] = {
-			"trust": clampi(int(raw.get("trust", 0)), 0, MAX_TRUST),
 			"conversations": int(raw.get("conversations", 0)),
 			"memories": memories,
 		}

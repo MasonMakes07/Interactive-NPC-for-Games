@@ -1,5 +1,5 @@
 extends GutTest
-## Trust, conversation memories, and save/load in NPCDialogue, on MockProvider.
+## Conversation memories and save/load in NPCDialogue, on MockProvider.
 
 const NPCDialogueScript := preload("res://addons/npc_dialogue/npc_dialogue.gd")
 const MockProvider := preload("res://addons/npc_dialogue/providers/mock_provider.gd")
@@ -38,43 +38,6 @@ func _conversation_with_mira(memory_text: String, importance := 6) -> Dictionary
 	mock.replies = [MockProvider.json_reply("Spear's three silvers."), MockProvider.memory_reply(memory_text, importance)]
 	await dialogue.talk(mira, "I need a spear to hunt the wolf that killed my sheep.")
 	return await dialogue.end_conversation(mira)
-
-
-# --- Trust -----------------------------------------------------------------
-
-func test_trust_starts_at_the_sheets_value() -> void:
-	assert_eq(dialogue.get_trust(mira), 2)
-	assert_eq(dialogue.get_trust(tobin), 3)
-	var stranger := NPCCharacter.new()
-	stranger.id = &"stranger"
-	assert_eq(dialogue.get_trust(stranger), dialogue.setting("npc_dialogue/memory/starting_trust"))
-
-
-func test_reply_changes_trust_within_the_per_conversation_cap() -> void:
-	watch_signals(dialogue)
-	mock.replies = [MockProvider.json_reply("Hm.", "neutral", 2), MockProvider.json_reply("Fine.", "happy", 2)]
-	var first: Dictionary = await dialogue.talk(mira, "I brought you iron.")
-	assert_eq(first.trust, 4)
-	var second: Dictionary = await dialogue.talk(mira, "And coal.")
-	assert_eq(second.trust, 4, "capped at +2 per conversation")
-	assert_signal_emit_count(dialogue, "trust_changed", 1)
-
-
-func test_new_conversation_allows_more_change() -> void:
-	mock.replies = [MockProvider.json_reply("Hm.", "neutral", 2), MockProvider.memory_reply("They brought iron."), MockProvider.json_reply("Again?", "happy", 2)]
-	await dialogue.talk(mira, "I brought you iron.")
-	await dialogue.end_conversation(mira)
-	await dialogue.talk(mira, "More iron.")
-	assert_eq(dialogue.get_trust(mira), 6)
-
-
-func test_tracked_trust_reaches_the_prompt_and_unlocks_secrets() -> void:
-	await dialogue.talk(mira, "Tell me about your family.")
-	assert_string_contains(_system(), "you trust them 2 out of 10 (you distrust them)")
-	assert_false(_system().contains("Tam deserted"))
-	dialogue.set_trust(mira, 7)
-	await dialogue.talk(mira, "Tell me about your family.")
-	assert_string_contains(_system(), "Tam deserted")
 
 
 # --- Memories --------------------------------------------------------------
@@ -172,17 +135,14 @@ func test_end_all_conversations_waits_for_memories() -> void:
 
 func test_reset_forgets_everything() -> void:
 	await _conversation_with_mira("They want a spear.")
-	dialogue.set_trust(mira, 9)
 	dialogue.reset(mira)
 	assert_eq(dialogue.memory.memories("mira").size(), 0)
-	assert_eq(dialogue.get_trust(mira), 2)
 
 
 # --- Save and load -----------------------------------------------------------
 
 func test_save_and_load_state() -> void:
 	await _conversation_with_mira("They want a spear to hunt a wolf.")
-	dialogue.set_trust(mira, 5)
 	dialogue.complete_quest("clear_bandits")
 	var saved: Dictionary = JSON.parse_string(JSON.stringify(dialogue.save_state()))
 
@@ -193,7 +153,6 @@ func test_save_and_load_state() -> void:
 	watch_signals(dialogue)
 	assert_true(dialogue.load_state(saved))
 	assert_signal_emitted(dialogue, "state_loaded")
-	assert_eq(dialogue.get_trust(mira), 5)
 	assert_true(dialogue.is_quest_complete("clear_bandits"))
 	await dialogue.talk(mira, "Remember me?")
 	assert_string_contains(_system(), "They want a spear to hunt a wolf.")

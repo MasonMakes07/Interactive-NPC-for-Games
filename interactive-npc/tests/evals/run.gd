@@ -69,7 +69,7 @@ func _run() -> void:
 				talk_context.lore = []
 			var passed := 0
 			for run in args.runs:
-				dialogue.reset(character)  # each run starts as a stranger: no memories, starting trust
+				dialogue.reset(character)  # each run starts as a stranger: no memories
 				dialogue.greet(character)
 				var res: Dictionary = await dialogue.talk(character, case.say, talk_context)
 				if not res.ok and dialogue.status == NPCDialogueScript.Status.ERROR:

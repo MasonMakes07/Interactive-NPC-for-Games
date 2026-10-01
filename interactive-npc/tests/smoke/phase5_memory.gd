@@ -40,7 +40,6 @@ func _run() -> void:
 			print("  You: %s\n  Mira: %s" % [line, res.get("text", res.get("error"))])
 		var ended: Dictionary = await session.end_conversation(mira)
 		print("  Memory formed: %s" % (ended.memory if ended.memory != null else "NONE (%s)" % ended.error))
-		print("  Trust after visit: %d" % session.get_trust(mira))
 		session.save_to_file(SLOT_A)
 		session.queue_free()
 

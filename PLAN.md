@@ -211,19 +211,20 @@ Each phase ends with something playable. Don't start a phase until the previous 
 - [x] Define when a conversation ends: walk-away, idle timeout, or goodbye (`end_conversation()`, the `conversation/idle_timeout_sec` setting of 120 s, and farewell words in the player's line; the demo's Leave button and tab switches count as walking away)
 - [x] Summary + importance score (1–10) generated asynchronously after the UI closes (first person in the NPC's voice, temperature 0.3, own JSON schema; uses the full conversation transcript, not just the last 6 turns)
 - [x] Memories stored per save slot, with embedding and timestamp, through `save_state()` / `load_state()`
-  - One JSON per slot via `save_to_file()` / `load_from_file()` (demo: `user://saves/slot_N/npc_state.json`), holding completed quests and each NPC's trust, conversation count, and memories. Embeddings aren't saved; they're recomputed on first use
+  - One JSON per slot via `save_to_file()` / `load_from_file()` (demo: `user://saves/slot_N/npc_state.json`), holding completed quests and each NPC's conversation count and memories. Embeddings aren't saved; they're recomputed on first use
   - "Timestamp" is the NPC's conversation count, so recency works without a game clock. Swap in game time later if the game has one
   - `end_all_conversations()` waits for memories still being written; await it before saving
 - [x] Memory cap per NPC; low-importance old memories are pruned or consolidated (50 per NPC; the lowest importance + recency is forgotten. Merging old memories into a summary is still a possible improvement)
 - [x] Retrieval scores memories by relevance + recency + importance (equal weights; relevance scaled 0–1 across the NPC's memories; recency 0.9 per conversation; top 3 reach the prompt; shares the turn's single query embedding with lore search)
-- [x] Trust and affection values, updated through the clamped `relationship_delta` (trust only, 0–10; `starting_trust` on the character sheet, Mira 2 and Tobin 3; at most ±2 per conversation so flattery can't unlock everything at once; the prompt says how the NPC feels, from "you distrust them" to "a close friend")
-- [x] Secrets gated by `min_trust` (tracked trust now feeds this automatically)
+- [ ] ~~Trust and affection values, updated through the clamped `relationship_delta`~~ **Deferred to the gameplay stage (2026-10-01).** It was built, then removed at your request. What remains: replies still include `relationship_delta` (unused), and the game can pass `trust` in the context to unlock secrets. A removed design worth reusing: `starting_trust` per character sheet, a per-conversation cap on change (±2) so flattery can't unlock everything at once, and a line telling the NPC how they feel about the player
+- [x] Secrets gated by `min_trust` (when the game passes `trust` in the context)
 - [x] **Done when:** after save → quit → load, Mira mentions the last visit, and a different save slot doesn't
   - `tests/smoke/phase5_memory.gd`: 3/3 runs remembered the visit from slot A ("Yeah, you. Wolf spear. Three silvers.") and 3/3 treated the player as a stranger from slot B
   - At first she remembered 0/3: the memory was in her prompt, but she answered with her example line "Never heard of…". Saying outright "You have met this traveler before and you recognize them" fixed it
   - Known issue: summaries sometimes add details that didn't happen ("made them promise they'd come back with a sword"), and the NPC then repeats them. Candidates: check summaries against the transcript (Phase 7), or prefer `remember()` for anything that matters
   - NPCs guess at elapsed time ("Haven't seen you in months") because they have no game clock; passing the time since the last visit as game state would fix it
-  - Evals unchanged at 96% (130/135); 103 unit tests
+  - Evals unchanged at 96% (130/135); 98 unit tests after trust was removed. The memory check still passes 6/6 without trust
+  - With no memories at all, Mira once invented a past visit when asked "what did I come to you for last time?" ("You came for a blade. Didn't pay."). The Phase 7 validator could flag claims of a shared history the NPC has no memory of
 
 ### Phase 6 — Game state & actions (week 6)
 - [ ] `context_provider` callable (time of day, quests, inventory, trust)
@@ -259,6 +260,12 @@ Each phase ends with something playable. Don't start a phase until the previous 
 - [ ] Download the model on first run and verify its checksum
 - [ ] Review the model license and set export filters
 - [ ] **Done when:** an exported build runs with no separate install
+
+### Issues that needed to be fixed at game development
+- [ ] **Example lines struck a third time.** At first Mira remembered 0 of 3 times: her memory of the player was in the prompt, but she said "Never heard of you", her example line. Adding one sentence, "You have met this traveler before and you recognize them", took it to 3 of 3.
+- [ ] **Model-written memories can be wrong.** One summary said "made them promise they'd come back with a sword", which never happened, and Mira repeated it later. Use `remember()` for anything the story depends on. Checking summaries against the transcript could be added in Phase 7.
+- [ ] **NPCs guess at time,** saying things like "Haven't seen you in months". Passing the time since the last visit as game state would fix it once the game has a clock.
+- [ ] **Adding trust.** Deferred from Phase 5. Replies already include `relationship_delta`, and passing `trust` in the context already unlocks secrets; the game needs to track the number. See Phase 5's notes for the removed design (per-NPC starting trust, a per-conversation cap, a prompt line saying how the NPC feels).
 
 ### Later stretch goals
 - [ ] Gossip: NPCs share memories, so the player's reputation spreads
