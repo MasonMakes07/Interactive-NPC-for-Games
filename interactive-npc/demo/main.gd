@@ -6,20 +6,35 @@ extends Control
 
 const DialogueUI := preload("res://addons/npc_dialogue/ui/dialogue_ui.gd")
 const DebugOverlay := preload("res://addons/npc_dialogue/ui/debug_overlay.gd")
+const DemoGame := preload("res://demo/demo_game.gd")
 const CHARACTERS := ["res://data/characters/mira.json", "res://data/characters/tobin.json"]
 const SAVE_PATH := "user://saves/slot_%d/npc_state.json"
 
+var _game := DemoGame.new()
 var _tabs: TabContainer
 var _slot: OptionButton
 var _save_status: Label
 var _quest_button: Button
+var _player_status: Label
 
 
 func _ready() -> void:
+	# NPCs can hand out items and tasks; the demo game checks and carries them out.
+	_game.connect_to(NPCDialogue)
+	_player_status = Label.new()
+	_player_status.set_anchors_preset(Control.PRESET_TOP_WIDE)
+	_player_status.offset_left = 40
+	_player_status.offset_right = -40
+	_player_status.offset_top = 12
+	_player_status.modulate = Color(1, 1, 1, 0.8)
+	add_child(_player_status)
+	_game.changed.connect(_refresh_player_status)
+	_refresh_player_status()
+
 	_tabs = TabContainer.new()
 	_tabs.set_anchors_preset(Control.PRESET_FULL_RECT)
 	_tabs.offset_left = 40
-	_tabs.offset_top = 40
+	_tabs.offset_top = 44
 	_tabs.offset_right = -40
 	_tabs.offset_bottom = -70
 	add_child(_tabs)
@@ -105,6 +120,12 @@ func _load() -> void:
 	var found := NPCDialogue.load_from_file(SAVE_PATH % slot)
 	_save_status.text = ("Loaded slot %d" % slot) if found else ("Slot %d is empty: NPCs don't know you" % slot)
 	_refresh_quest_button()
+
+
+func _refresh_player_status() -> void:
+	var items := ", ".join(_game.player_items) if not _game.player_items.is_empty() else "nothing"
+	var quests := ", ".join(_game.player_quests) if not _game.player_quests.is_empty() else "none"
+	_player_status.text = "You carry: %s     Your tasks: %s" % [items, quests]
 
 
 func _refresh_quest_button() -> void:

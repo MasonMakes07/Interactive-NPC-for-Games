@@ -22,6 +22,9 @@ signal turn_finished(npc_id: StringName, prompt: Dictionary, result: Dictionary)
 signal quest_completed(quest_id: String)
 ## Emitted when an NPC forms a memory, from a finished conversation or remember().
 signal memory_added(npc_id: StringName, memory: Dictionary)
+## Emitted after an NPC's proposed action passed the game's check and ran.
+## `action` is {name, args}.
+signal action_performed(npc_id: StringName, action: Dictionary)
 ## Emitted after load_state() replaces everything NPCs knew about the player.
 signal state_loaded
 
@@ -32,6 +35,7 @@ const PromptBuilder := preload("res://addons/npc_dialogue/prompt_builder.gd")
 const ResponseParser := preload("res://addons/npc_dialogue/response_parser.gd")
 const LoreDB := preload("res://addons/npc_dialogue/lore_db.gd")
 const MemoryStore := preload("res://addons/npc_dialogue/memory_store.gd")
+const ActionRegistry := preload("res://addons/npc_dialogue/action_registry.gd")
 
 ## Project settings and their defaults. Edit them in Project > Project Settings
 ## (turn on "Advanced Settings") under "Npc Dialogue".
@@ -85,6 +89,12 @@ var lore: LoreDB
 var memory: MemoryStore
 ## Where lore embeddings are cached. Set before this node enters the tree; tests use "".
 var embedding_cache_path := EMBEDDING_CACHE_PATH
+## Actions NPCs may take. The game registers them; see ActionRegistry.register().
+var actions := ActionRegistry.new()
+## Called each turn as context_provider.call(character) -> Dictionary of live facts
+## for the prompt's RIGHT NOW section: time of day, what this NPC has, tasks it can
+## give. Values can be text or lists. Skipped when talk() is given a game_state.
+var context_provider: Callable
 
 var _history := {}  # npc_id -> Array of {role, content}, the last few turns
 var _conversations := {}  # npc_id -> {character, transcript, last_activity_ms}
@@ -154,9 +164,10 @@ func _process(delta: float) -> void:
 ## Sends the player's line to an NPC and waits for the reply.
 ## `context` is passed to PromptBuilder.build (trust, game_state, lore, memories);
 ## lore and memories are retrieved automatically unless the context provides them.
-## Returns {ok, error, text, emotion, relationship_delta, fallback, attempts,
-## raw_replies, stats}. `fallback` is true when the model's reply never parsed and
-## `text` is one of the character's fallback lines instead.
+## Returns {ok, error, text, emotion, relationship_delta, action, rejected_actions,
+## fallback, attempts, raw_replies, stats}. `action` is the {name, args} the NPC
+## took (already performed), or null. `fallback` is true when no usable reply came
+## back and `text` is one of the character's fallback lines instead.
 ## Saying goodbye ("bye", "farewell", ...) ends the conversation after the reply.
 ## Also emits reply_received or request_failed.
 func talk(character: NPCCharacter, player_text: String, context := {}) -> Dictionary:
@@ -385,6 +396,11 @@ func _run(req: Request) -> void:
 		context.world = world_summary
 	if not context.has("completed_quests"):
 		context.completed_quests = get_completed_quests()
+	if not context.has("game_state") and context_provider.is_valid():
+		context.game_state = context_provider.call(req.character)
+	if not context.has("actions"):
+		context.actions = actions.available_for(req.character)
+	var schema := ResponseParser.schema_for(context.actions)
 
 	# One embedding of what the player said serves both lore and memory search.
 	# Callers can pass their own context.lore or context.memories to skip either.
@@ -418,17 +434,30 @@ func _run(req: Request) -> void:
 		"num_predict": setting("npc_dialogue/generation/num_predict"),
 	}
 
-	# Ask for a structured reply; if it doesn't parse, ask again once.
+	# Ask for a structured reply. If it doesn't parse, or proposes an action the game
+	# says can't happen, ask again once (telling the NPC why); then use a fallback.
 	# Backend errors (offline, timeout, cancelled) aren't retried.
+	var messages: Array = prompt.messages
 	var res: Dictionary
 	var reply: Dictionary
 	var raw_replies: Array[String] = []
+	var rejected_actions: Array[Dictionary] = []
 	for attempt in MAX_ATTEMPTS:
-		res = await provider.chat(prompt.messages, options, ResponseParser.SCHEMA)
+		res = await provider.chat(messages, options, schema)
 		if not res.ok:
 			break
 		raw_replies.append(res.text)
 		reply = ResponseParser.parse(res.text)
+		if reply.ok and reply.action != null:
+			var problem := actions.problem_with(req.character, reply.action)
+			if not problem.is_empty():
+				rejected_actions.append({"action": reply.action, "reason": problem})
+				messages = prompt.messages + [
+					{"role": "assistant", "content": res.text},
+					{"role": "system", "content": "That can't happen: %s. Answer the traveler again without promising it." % problem},
+				]
+				reply = {"ok": false, "error": "action not possible: " + problem}
+				continue
 		if reply.ok:
 			break
 	_current = null
@@ -437,10 +466,13 @@ func _run(req: Request) -> void:
 		res.raw_replies = raw_replies
 		res.attempts = raw_replies.size()
 		res.fallback = not reply.ok
+		res.rejected_actions = rejected_actions
+		res.action = null
 		if reply.ok:
 			res.text = reply.dialogue
 			res.emotion = reply.emotion
 			res.relationship_delta = reply.relationship_delta
+			res.action = reply.action
 		else:
 			# The player still gets an in-character line, never an error.
 			res.parse_error = reply.error
@@ -449,6 +481,10 @@ func _run(req: Request) -> void:
 			res.relationship_delta = 0
 		_add_to_history(req.character, {"role": "user", "content": prompt.player_text})
 		_add_to_history(req.character, {"role": "assistant", "content": res.text})
+		if res.action != null:
+			actions.perform(req.character, res.action)
+			_add_to_transcript(req.character, {"role": "event", "content": "%s did %s" % [req.character.display_name, describe_action(res.action)]})
+			action_performed.emit(npc_id, res.action)
 	turn_finished.emit(npc_id, prompt, res)
 	_finish(req, res)
 	if res.ok and _farewell.search(req.player_text) != null:
@@ -503,10 +539,27 @@ func _add_to_history(character: NPCCharacter, message: Dictionary) -> void:
 	while history.size() > max_messages:
 		history.pop_front()
 	_history[character.id] = history
+	_add_to_transcript(character, message)
+
+
+## The transcript (for the end-of-conversation memory) also records events like
+## actions, which don't go in the chat history.
+func _add_to_transcript(character: NPCCharacter, message: Dictionary) -> void:
 	var transcript: Array = _touch_conversation(character).transcript
 	transcript.append(message)
 	while transcript.size() > MAX_TRANSCRIPT:
 		transcript.pop_front()
+
+
+## "give_item (item: spear)": an action in words, for logs and memories.
+static func describe_action(action: Dictionary) -> String:
+	var args: Dictionary = action.get("args", {})
+	if args.is_empty():
+		return str(action.name)
+	var parts := PackedStringArray()
+	for key in args:
+		parts.append("%s: %s" % [key, args[key]])
+	return "%s (%s)" % [action.name, ", ".join(parts)]
 
 
 func _fallback_line(character: NPCCharacter) -> String:

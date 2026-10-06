@@ -41,6 +41,10 @@ func _on_turn_finished(npc_id: StringName, prompt: Dictionary, result: Dictionar
 		lines.append("Emotion: %s   Relationship delta: %+d   Attempts: %d%s" % [
 			result.emotion, result.relationship_delta, result.attempts,
 			"   FALLBACK (%s)" % result.parse_error if result.fallback else ""])
+		if result.action != null:
+			lines.append("Action performed: %s" % NPCDialogue.describe_action(result.action))
+		for rejected in result.rejected_actions:
+			lines.append("Action rejected: %s (%s)" % [NPCDialogue.describe_action(rejected.action), rejected.reason])
 		for i in result.raw_replies.size():
 			lines.append("Raw reply %d: %s" % [i + 1, result.raw_replies[i]])
 	else:

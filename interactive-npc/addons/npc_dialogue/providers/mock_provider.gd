@@ -29,8 +29,13 @@ static func memory_reply(memory: String, importance := 5) -> String:
 
 
 ## A reply in the structured format the model is asked for.
-static func json_reply(dialogue: String, emotion := "neutral", relationship_delta := 0) -> String:
-	return JSON.stringify({"dialogue": dialogue, "emotion": emotion, "relationship_delta": relationship_delta})
+## Pass `action` as {"name": ..., "args": {...}} for a reply that takes an action.
+static func json_reply(dialogue: String, emotion := "neutral", relationship_delta := 0, action := {}) -> String:
+	var reply := {"dialogue": dialogue, "emotion": emotion, "relationship_delta": relationship_delta}
+	if not action.is_empty():
+		reply.do = action.name
+		reply.do_with = action.get("args", {})
+	return JSON.stringify(reply)
 
 
 func health_check() -> Dictionary:

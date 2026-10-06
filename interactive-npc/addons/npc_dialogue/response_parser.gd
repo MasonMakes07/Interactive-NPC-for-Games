@@ -18,6 +18,31 @@ const SCHEMA := {
 }
 
 
+## SCHEMA plus the NPC's action: "do" (one of `actions`' names, or "none") and
+## "do_with" (every param of every action as a string, "" when unused). `actions`
+## is [{name, params}], as from ActionRegistry.available_for. No actions: just SCHEMA.
+##
+## Field names matter: Ollama writes fields in alphabetical order, whatever order
+## the schema lists them in. "dialogue" < "do" < "do_with" means the NPC says what
+## it's doing, then picks the action, then fills in its details. An earlier shape,
+## {"action": {"name", "args"}}, made the model choose (empty) args before the name,
+## and before saying anything, so it always chose "none".
+static func schema_for(actions: Array) -> Dictionary:
+	if actions.is_empty():
+		return SCHEMA
+	var names: Array = ["none"]
+	var params := {}
+	for action in actions:
+		names.append(action.name)
+		for param in action.params:
+			params[param] = {"type": "string"}
+	var schema: Dictionary = SCHEMA.duplicate(true)
+	schema.properties["do"] = {"type": "string", "enum": names}
+	schema.properties["do_with"] = {"type": "object", "properties": params, "required": params.keys()}
+	schema.required.append_array(["do", "do_with"])
+	return schema
+
+
 ## What the model returns when summarizing a finished conversation into a memory.
 const MEMORY_SCHEMA := {
 	"type": "object",
@@ -46,8 +71,9 @@ static func parse_memory(text: String) -> Dictionary:
 	return {"ok": true, "error": "", "memory": clean_dialogue(memory), "importance": importance}
 
 
-## Returns {ok, error, dialogue, emotion, relationship_delta}. An unknown emotion
-## becomes "neutral" and the delta is clamped; only missing or empty dialogue fails.
+## Returns {ok, error, dialogue, emotion, relationship_delta, action}. An unknown
+## emotion becomes "neutral" and the delta is clamped; only missing or empty
+## dialogue fails. `action` is {name, args}, or null when the NPC is only talking.
 static func parse(text: String) -> Dictionary:
 	var body := _extract_object(text)
 	if body.is_empty():
@@ -74,7 +100,21 @@ static func parse(text: String) -> Dictionary:
 	if raw_delta is int or raw_delta is float:
 		delta = clampi(int(raw_delta), -MAX_DELTA, MAX_DELTA)
 
-	return {"ok": true, "error": "", "dialogue": dialogue, "emotion": emotion, "relationship_delta": delta}
+	# The action, if any: "do" names it and "do_with" holds its details. Unused
+	# details come back as "" and are dropped.
+	var action: Variant = null
+	var action_name := str(data.get("do", "")).strip_edges()
+	if not action_name.is_empty() and action_name != "none":
+		var args := {}
+		var raw_args: Variant = data.get("do_with", {})
+		if raw_args is Dictionary:
+			for key in raw_args:
+				var value := str(raw_args[key]).strip_edges()
+				if not value.is_empty() and value.to_lower() != "none":
+					args[key] = value
+		action = {"name": action_name, "args": args}
+
+	return {"ok": true, "error": "", "dialogue": dialogue, "emotion": emotion, "relationship_delta": delta, "action": action}
 
 
 ## Strips markdown asterisks, line breaks, and wrapping quotes from spoken text.

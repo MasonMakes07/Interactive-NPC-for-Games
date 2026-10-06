@@ -227,10 +227,16 @@ Each phase ends with something playable. Don't start a phase until the previous 
   - With no memories at all, Mira once invented a past visit when asked "what did I come to you for last time?" ("You came for a blade. Didn't pay."). The Phase 7 validator could flag claims of a shared history the NPC has no memory of
 
 ### Phase 6 — Game state & actions (week 6)
-- [ ] `context_provider` callable (time of day, quests, inventory, trust)
-- [ ] `ActionRegistry`: the game registers `give_item`, `start_quest`, and `refuse` with argument schemas and handlers
-- [ ] Every proposed action is validated against real game state before it runs
-- [ ] **Done when:** an NPC gives a quest or item through conversation and can't give something it doesn't have
+- [x] `context_provider` callable (time of day, quests, inventory, trust): `NPCDialogue.context_provider.call(character)` returns live facts for the RIGHT NOW section; list values read as "spear, iron sword" (trust left to gameplay)
+- [x] `ActionRegistry`: the game registers `give_item`, `start_quest`, and `refuse` with argument schemas and handlers
+  - `NPCDialogue.actions.register(name, description, params, check, perform)`; a character sheet's `actions` list can limit which ones an NPC may use. The demo's `demo/demo_game.gd` registers `give_item` and `start_quest` over simple inventories and quests
+  - No `refuse` action: refusing is just dialogue with no action
+- [x] Every proposed action is validated against real game state before it runs
+  - If `check` fails, the NPC is told why ("That can't happen: you don't have \"war hammer\" to give") and answers again; if it fails twice, a fallback line and no action. Performed actions go into the conversation transcript, so memories include them
+  - Reply fields are `dialogue`, `do` (action name or "none"), `do_with` (its details). **Ollama writes JSON fields in alphabetical order regardless of the schema**, so the names were chosen to make the NPC speak, then pick the action, then fill in details. The first shape, `action: {name, args}`, made the model write (empty) args before the name and before any dialogue, so it always chose "none". Each action's details also need explicit fields; a bare `{"type": "object"}` only ever came back empty
+- [x] **Done when:** an NPC gives a quest or item through conversation and can't give something it doesn't have
+  - `tests/smoke/phase6_actions.gd` (3 runs per case): Mira gave the wolf-hunt quest 3/3; Tobin sold bread for two coppers 3/3, with words matching the action; 0 items given that an NPC didn't have (war hammer, horse); no action on small talk 3/3. 114 unit tests
+  - Misses: Mira wouldn't sell a spear for ten silvers (suspicious of being overpaid), and Tobin never offered his quest. See the issues list below
 
 ### Phase 7 — Guardrails (week 7)
 - [ ] `validator.gd` with every check listed under Guardrails
@@ -242,7 +248,7 @@ Each phase ends with something playable. Don't start a phase until the previous 
 - [ ] **Done when:** the evals pass at least 95% of the time across 5 runs
 
 ### Phase 8 — Streaming & latency polish (week 8)
-- [ ] Stream through `HTTPClient`, pulling out the `"dialogue"` field as it arrives
+- [ ] Stream through `HTTPClient`, pulling out the `"dialogue"` field as it arrives (Ollama writes fields alphabetically, and "dialogue" already sorts first; keep any new field names sorting after it)
 - [ ] Parse the full JSON at the end for emotion and action; run actions only after validation passes
 - [ ] If validation fails mid-stream, replace the text with a fallback line
 - [ ] Show a hand-written greeting instantly while the first call runs
@@ -265,6 +271,8 @@ Each phase ends with something playable. Don't start a phase until the previous 
 - [ ] **Example lines struck a third time.** At first Mira remembered 0 of 3 times: her memory of the player was in the prompt, but she said "Never heard of you", her example line. Adding one sentence, "You have met this traveler before and you recognize them", took it to 3 of 3.
 - [ ] **Model-written memories can be wrong.** One summary said "made them promise they'd come back with a sword", which never happened, and Mira repeated it later. Use `remember()` for anything the story depends on. Checking summaries against the transcript could be added in Phase 7.
 - [ ] **NPCs guess at time,** saying things like "Haven't seen you in months". Passing the time since the last visit as game state would fix it once the game has a clock.
+- [ ] **NPCs recite example lines word for word in new situations.** Given a work-offering example, Mira started the quest 3/3 but always by reciting it ("Want work? Got a job, if you've the stomach for it."), so the player never hears what the job is; Tobin recited his and never offered his quest. Ideas: a Phase 7 validator check that rejects a reply identical to an example line and asks again, fewer and more varied examples, or a larger model. Showing "New task: ..." in the game UI when `start_quest` runs also covers it.
+- [ ] **Payment isn't modeled.** NPCs decide on their own whether to hand items over, and haggle in character (Mira refused ten silvers for a spear). The game needs real prices and coin, passed as game state and checked in `give_item`.
 - [ ] **Adding trust.** Deferred from Phase 5. Replies already include `relationship_delta`, and passing `trust` in the context already unlocks secrets; the game needs to track the number. See Phase 5's notes for the removed design (per-NPC starting trust, a per-conversation cap, a prompt line saying how the NPC feels).
 
 ### Later stretch goals

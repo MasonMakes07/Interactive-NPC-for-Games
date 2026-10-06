@@ -161,6 +161,8 @@ func _on_submit(text: String) -> void:
 	_set_thinking(false)
 	if res.ok:
 		_append(character.display_name, res.text, "#f0c674")
+		if res.action != null:
+			_log.append_text("[color=#7fc97f](%s: %s)[/color]\n" % [character.display_name, _escape(NPCDialogue.describe_action(res.action))])
 		_set_emotion(res.emotion)
 		var note := ", fallback line" if res.fallback else (", retried" if res.attempts > 1 else "")
 		_log.append_text("[color=#888888][font_size=12](%.1f s%s)[/font_size][/color]\n" % [res.stats.total_ms / 1000.0, note])
