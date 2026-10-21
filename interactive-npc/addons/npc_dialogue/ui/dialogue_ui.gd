@@ -4,6 +4,9 @@ extends PanelContainer
 ## "Leave" ends the conversation, and the NPC forms a memory of it; typing again
 ## starts a new conversation with a fresh greeting.
 
+## Emitted when the player leaves the conversation (Leave button or leave()).
+signal left
+
 @export var character: NPCCharacter
 ## Passed to NPCDialogue.talk each turn (trust, game_state, ...).
 var context := {}
@@ -51,11 +54,22 @@ func _ready() -> void:
 
 ## Ends the conversation, as if the player walked away. The NPC forms a memory of it.
 func leave() -> void:
+	if not _away:
+		_away = true
+		_log.append_text("[color=#888888](You walk away.)[/color]\n")
+		NPCDialogue.end_conversation(character)
+	left.emit()
+
+
+## Starts a conversation if there isn't one (the NPC greets you), and focuses the input.
+func start_conversation() -> void:
 	if _away:
-		return
-	_away = true
-	_log.append_text("[color=#888888](You walk away.)[/color]\n")
-	NPCDialogue.end_conversation(character)
+		_greet()
+	focus_input()
+
+
+func is_thinking() -> bool:
+	return _thinking
 
 
 func focus_input() -> void:

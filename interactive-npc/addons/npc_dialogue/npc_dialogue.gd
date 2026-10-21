@@ -179,6 +179,12 @@ func talk(character: NPCCharacter, player_text: String, context := {}) -> Dictio
 	return await _enqueue(req)
 
 
+## Tries to connect to the backend again, e.g. after the player starts Ollama.
+## Watch status_changed for the result.
+func reconnect() -> void:
+	_pump()
+
+
 ## Picks one of the NPC's hand-written greetings and adds it to the conversation
 ## history, so the model continues in the same voice. Returns "" if there are none.
 func greet(character: NPCCharacter) -> String:

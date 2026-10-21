@@ -1,0 +1,66 @@
+extends SceneTree
+## Plays the rough game headless: waits for the model to load, walks the player up
+## to Mira, presses E, says something, gets a reply, and presses Esc to leave.
+## Run from the repo root, with Ollama running:
+##     godot --headless --path interactive-npc -s res://tests/smoke/game_smoke.gd
+
+var _failures := 0
+
+
+func _initialize() -> void:
+	_run.call_deferred()
+
+
+func _run() -> void:
+	var world: Node = load("res://game/world.tscn").instantiate()
+	root.add_child(world)
+	var player: CharacterBody2D = world._player
+
+	var waited := 0.0
+	while not world._started and waited < 60.0:
+		await create_timer(0.25).timeout
+		waited += 0.25
+	_check(world._started, "model loaded and loading screen hidden (%.1f s)" % waited)
+	_check(not player.frozen, "player can move once loaded")
+
+	_press(KEY_E)
+	_check(world._active_chat == null, "E does nothing away from NPCs")
+
+	var mira: Node = world._npcs[0]
+	player.global_position = mira.global_position + Vector2(0, 50)
+	await physics_frame
+	_press(KEY_E)
+	var chat: Node = world._active_chat
+	_check(chat != null and chat.character.id == &"mira", "E next to Mira opens her chat")
+	_check(player.frozen, "player can't walk while chatting")
+
+	chat._on_submit("What do you do here?")
+	while chat.is_thinking():
+		await create_timer(0.1).timeout
+	var log_text: String = chat._log.get_parsed_text()
+	print("   chat log:\n" + log_text.indent("     "))
+	_check(log_text.contains("You: What do you do here?") and log_text.count("Mira:") >= 2, "Mira greeted and replied")
+
+	_press(KEY_ESCAPE)
+	_check(world._active_chat == null and not chat.visible, "Esc closes the chat")
+	_check(not player.frozen, "player can move again")
+
+	print("\n%s" % ("FAILED: %d check(s)" % _failures if _failures else "ALL CHECKS PASSED"))
+	quit(_failures)
+
+
+func _press(keycode: Key) -> void:
+	var event := InputEventKey.new()
+	event.keycode = keycode
+	event.physical_keycode = keycode
+	event.pressed = true
+	root.push_input(event)
+	var release := event.duplicate()
+	release.pressed = false
+	root.push_input(release)
+
+
+func _check(condition: bool, label: String) -> void:
+	print(("PASS  " if condition else "FAIL  ") + label)
+	if not condition:
+		_failures += 1

@@ -47,6 +47,8 @@ Everything lives in the Godot project at `interactive-npc/`.
 - `world.txt`: shared world summary, added to every NPC's prompt.
 - `lore/eastwatch.json`: 41 world facts, each tagged by who would know it. `crown_location` and `regent_ambition` use tags no NPC has, as a scoping test.
 
+**Rough game:** `game/world.tscn`. A top-down town: walk with WASD or the arrow keys, press E next to Mira (outside her forge) or Tobin (outside the inn) to chat, Esc or Leave to walk away. A loading screen holds the game until the model is ready (with Retry if Ollama isn't running). Uses the same items and quests as the demo; F3 shows the prompt. Files: `game/world.gd`, `game/player.gd`, `game/npc.gd`.
+
 **Demo:** `demo/main.tscn` (the main scene) has tabs for Mira and Tobin, a Leave button (or switch tabs) to end a conversation so the NPC forms a memory, Save/Load with three slots, items and tasks NPCs can hand out (`demo/demo_game.gd`, with what you carry shown at the top), and a button that completes the `clear_bandits` story event.
 
 **Tests**
@@ -101,6 +103,7 @@ Run these from the repo root. Replace `godot` with the path to your Godot execut
 | One turn, full prompt and raw reply | `... -s res://tests/smoke/one_turn.gd -- tobin "Heard any rumors?"` | Yes |
 | Memory check: save, quit, load (about 1 min) | `... -s res://tests/smoke/phase5_memory.gd -- --runs=3` | Yes |
 | Action check: items and quests (about 1 min) | `... -s res://tests/smoke/phase6_actions.gd -- --runs=3` | Yes |
+| Game playthrough: load, walk, press E, chat, Esc | `... -s res://tests/smoke/game_smoke.gd` | Yes |
 | Lore similarity scores | `godot --headless --path interactive-npc -s res://tests/smoke/lore_probe.gd` | Yes |
 
 The eval report is written to `interactive-npc/tests/evals/results/latest.md`.
