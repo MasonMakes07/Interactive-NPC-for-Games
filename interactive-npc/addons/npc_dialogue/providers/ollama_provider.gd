@@ -12,6 +12,9 @@ var timeout_sec := 30.0
 ## Separate, short timeout for the health check, so "Ollama isn't running" shows
 ## up quickly instead of after the full reply timeout.
 var health_timeout_sec := 5.0
+## Separate, long timeout for loading the model. Once the model file has dropped
+## out of the disk cache, a 4B model took 29 s to load on the dev machine.
+var load_timeout_sec := 180.0
 
 var _active: HTTPRequest
 var _streaming := false
@@ -38,7 +41,7 @@ func warm_up() -> Dictionary:
 		"model": model,
 		"messages": [],
 		"keep_alive": keep_alive,
-	})
+	}, load_timeout_sec)
 
 
 func chat(messages: Array, options: Dictionary, response_format := {}) -> Dictionary:
@@ -60,13 +63,23 @@ func chat(messages: Array, options: Dictionary, response_format := {}) -> Dictio
 		"error": "",
 		"text": data.get("message", {}).get("content", ""),
 		"truncated": data.get("done_reason", "") == "length",
-		"stats": {
-			# Ollama reports durations in nanoseconds.
-			"total_ms": data.get("total_duration", 0) / 1e6,
-			"load_ms": data.get("load_duration", 0) / 1e6,
-			"prompt_tokens": data.get("prompt_eval_count", 0),
-			"reply_tokens": data.get("eval_count", 0),
-		},
+		"stats": _stats(data, -1.0),
+	}
+
+
+## Ollama's timings (reported in nanoseconds) as {total_ms, load_ms, prompt_ms,
+## generate_ms, prompt_tokens, cached_tokens, reply_tokens, first_text_ms}.
+## cached_tokens: prompt tokens reused from the previous request instead of processed again.
+static func _stats(data: Dictionary, first_text_ms: float) -> Dictionary:
+	return {
+		"total_ms": data.get("total_duration", 0) / 1e6,
+		"load_ms": data.get("load_duration", 0) / 1e6,
+		"prompt_ms": data.get("prompt_eval_duration", 0) / 1e6,
+		"generate_ms": data.get("eval_duration", 0) / 1e6,
+		"prompt_tokens": int(data.get("prompt_eval_count", 0)),
+		"cached_tokens": int(data.get("prompt_eval_cached_count", 0)),
+		"reply_tokens": int(data.get("eval_count", 0)),
+		"first_text_ms": first_text_ms,
 	}
 
 
@@ -101,19 +114,16 @@ func chat_stream(messages: Array, options: Dictionary, response_format := {}, on
 	if not res.ok:
 		return res
 	var final: Dictionary = state.final
+	var stats := _stats(final, state.first_text_ms)
+	if not final.has("total_duration"):  # stopped early: no final timings
+		stats.total_ms = float(Time.get_ticks_msec() - started)
 	return {
 		"ok": true,
 		"error": "",
 		"text": state.text,
 		"stopped": res.stopped,
 		"truncated": final.get("done_reason", "") == "length",
-		"stats": {
-			"total_ms": final.get("total_duration", (Time.get_ticks_msec() - started) * 1e6) / 1e6,
-			"load_ms": final.get("load_duration", 0) / 1e6,
-			"prompt_tokens": final.get("prompt_eval_count", 0),
-			"reply_tokens": final.get("eval_count", 0),
-			"first_text_ms": state.first_text_ms,
-		},
+		"stats": stats,
 	}
 
 

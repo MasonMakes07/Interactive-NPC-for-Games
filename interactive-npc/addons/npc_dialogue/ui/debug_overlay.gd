@@ -36,8 +36,11 @@ func _on_turn_finished(npc_id: StringName, prompt: Dictionary, result: Dictionar
 	var lines: Array[String] = ["NPC: %s   (F3 to hide)" % npc_id]
 	if result.ok:
 		var s: Dictionary = result.stats
-		lines.append("Reply: %.2f s (model load %.2f s), first words after %.2f s, %d prompt tokens, %d reply tokens" % [
-			s.total_ms / 1000.0, s.load_ms / 1000.0, s.get("first_words_ms", 0) / 1000.0, s.prompt_tokens, s.reply_tokens])
+		lines.append("Turn: first words after %.2f s, done after %.2f s" % [s.get("first_words_ms", 0) / 1000.0, s.get("turn_ms", 0) / 1000.0])
+		lines.append("  waited in queue %.2f s, search %.2f s, model load %.2f s, prompt %.2f s (%d tokens, %d cached), writing %.2f s (%d tokens)" % [
+			s.get("queue_ms", 0) / 1000.0, s.get("search_ms", 0) / 1000.0, s.load_ms / 1000.0,
+			s.get("prompt_ms", 0) / 1000.0, s.prompt_tokens, s.get("cached_tokens", 0),
+			s.get("generate_ms", 0) / 1000.0, s.reply_tokens])
 		lines.append("Emotion: %s   Relationship delta: %+d   Attempts: %d%s" % [
 			result.emotion, result.relationship_delta, result.attempts,
 			"   FALLBACK, %s (%s)" % [result.fallback_reason, result.parse_error] if result.fallback else ""])

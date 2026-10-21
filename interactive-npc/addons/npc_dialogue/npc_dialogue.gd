@@ -467,6 +467,7 @@ func _connect_backend() -> void:
 
 func _run(req: Request) -> void:
 	_current = req
+	var run_started := Time.get_ticks_msec()
 	var npc_id := req.character.id
 	_ensure_npc(req.character)
 	var history: Array = _history.get(npc_id, [])
@@ -501,6 +502,8 @@ func _run(req: Request) -> void:
 		if need_memories:
 			memory_search = await memory.retrieve(provider, npc_id, query.vector, setting("npc_dialogue/memory/top_k"))
 			context.memories = memory_search.map(func(m): return m.text)
+
+	var search_ms := Time.get_ticks_msec() - run_started
 
 	var budget: int = setting("npc_dialogue/generation/num_ctx") - setting("npc_dialogue/generation/num_predict") - RESERVED_TOKENS
 	var check_context := _check_context(req.character, PromptBuilder.clean_player_text(req.player_text), context, history)
@@ -590,6 +593,13 @@ func _run(req: Request) -> void:
 	_current = null
 
 	if res.ok:
+		# Where the time went, all measured from when talk() was called:
+		# queue_ms waiting behind other requests, search_ms embedding the line and
+		# finding lore and memories, then the model (prompt_ms, generate_ms, from the
+		# last attempt), first_words_ms until the player saw words, turn_ms in all.
+		res.stats["queue_ms"] = run_started - req.started_ms
+		res.stats["search_ms"] = search_ms
+		res.stats["turn_ms"] = Time.get_ticks_msec() - req.started_ms
 		res.stats["first_words_ms"] = stream.first_words_ms if stream.first_words_ms >= 0 else Time.get_ticks_msec() - req.started_ms
 		res.raw_replies = raw_replies
 		res.attempts = raw_replies.size()

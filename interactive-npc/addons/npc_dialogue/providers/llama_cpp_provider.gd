@@ -253,14 +253,18 @@ func _chat_body(messages: Array, options: Dictionary, response_format: Dictionar
 	return body
 
 
-## Timings in the same shape as Ollama's: {total_ms, load_ms, prompt_tokens, reply_tokens, first_text_ms}.
+## Timings in the same shape as Ollama's: {total_ms, load_ms, prompt_ms, generate_ms,
+## prompt_tokens, cached_tokens, reply_tokens, first_text_ms}.
 static func _stats(data: Dictionary, first_text_ms: float) -> Dictionary:
 	var timings: Dictionary = data.get("timings", {})
 	var usage: Dictionary = data.get("usage", {})
 	return {
 		"total_ms": float(timings.get("prompt_ms", 0.0)) + float(timings.get("predicted_ms", 0.0)),
 		"load_ms": 0.0,
+		"prompt_ms": float(timings.get("prompt_ms", 0.0)),
+		"generate_ms": float(timings.get("predicted_ms", 0.0)),
 		"prompt_tokens": usage.get("prompt_tokens", timings.get("prompt_n", 0)),
+		"cached_tokens": int(timings.get("cache_n", 0)),
 		"reply_tokens": usage.get("completion_tokens", timings.get("predicted_n", 0)),
 		"first_text_ms": first_text_ms,
 	}
