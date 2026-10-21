@@ -21,6 +21,23 @@ func chat(_messages: Array, _options: Dictionary, _response_format := {}) -> Dic
 	return {"ok": false, "error": "chat() is not implemented"}
 
 
+## Like chat(), but calls `on_text(text_so_far)` as the reply arrives. If on_text
+## returns false, the reply stops early and the result has "stopped": true.
+## Results also carry stats.first_text_ms, the time until the first piece arrived.
+## This default, for backends that can't stream, calls on_text once at the end.
+func chat_stream(messages: Array, options: Dictionary, response_format := {}, on_text := Callable()) -> Dictionary:
+	var started := Time.get_ticks_msec()
+	var res: Dictionary = await chat(messages, options, response_format)
+	if not res.ok:
+		return res
+	res.stopped = false
+	res.stats["first_text_ms"] = Time.get_ticks_msec() - started
+	if on_text.is_valid():
+		var keep_going: Variant = on_text.call(res.text)
+		res.stopped = keep_going is bool and not keep_going
+	return res
+
+
 ## Turns texts into embedding vectors for similarity search.
 ## Returns {ok, error, embeddings: Array of Arrays of floats}, one per text, in order.
 ## `timeout_sec` > 0 overrides the backend's usual timeout.

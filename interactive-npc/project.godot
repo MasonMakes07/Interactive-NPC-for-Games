@@ -24,8 +24,13 @@ NPCDialogue="*res://addons/npc_dialogue/npc_dialogue.gd"
 window/stretch/mode="canvas_items"
 window/stretch/aspect="expand"
 
+[editor_plugins]
+
+enabled=PackedStringArray("res://addons/npc_dialogue/plugin.cfg")
+
 [npc_dialogue]
 
+backend="auto"
 ollama/endpoint="http://127.0.0.1:11434"
 ollama/model="qwen3:4b-instruct"
 ollama/keep_alive="30m"

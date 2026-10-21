@@ -1,3 +1,10 @@
 # Godot 4+ specific ignores
 .godot/
 /android/
+
+# Bundled llama.cpp server and big downloads (see README: Shipping without Ollama)
+/bin/
+/.downloads/
+/build/
+# Eval run logs (the report itself is results/latest.md)
+/tests/evals/results/*.log

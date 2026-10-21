@@ -1,3 +1,4 @@
+@tool
 extends RefCounted
 ## World facts NPCs can draw on, with a search that respects who knows what.
 ##
@@ -98,12 +99,15 @@ func index(provider: Node) -> Dictionary:
 		else:
 			missing.append({"id": e.id, "key": key})
 
+	# Every vector cached: still make one call, with the full timeout, so the
+	# embedding model is loaded. Otherwise each turn's short query timeout can
+	# expire while the model loads, and search would fall back to names for good.
+	var texts := missing.map(func(m): return document_prefix + _entry(m.id).text)
+	var res: Dictionary = await provider.embed(texts if not texts.is_empty() else [query_prefix + "hello"], embed_model)
+	if not res.ok:
+		has_embeddings = false
+		return {"ok": false, "error": res.error, "embedded": 0}
 	if not missing.is_empty():
-		var texts := missing.map(func(m): return document_prefix + _entry(m.id).text)
-		var res: Dictionary = await provider.embed(texts, embed_model)
-		if not res.ok:
-			has_embeddings = false
-			return {"ok": false, "error": res.error, "embedded": 0}
 		for i in missing.size():
 			var vector := unit_vector(res.embeddings[i])
 			_vectors[missing[i].id] = vector

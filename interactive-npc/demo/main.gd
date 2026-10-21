@@ -1,5 +1,8 @@
 extends Control
-## Demo: two NPCs built from the character sheets in data/characters/.
+## Demo village: three NPCs built from the character sheets in data/characters/,
+## each knowing different things. Mira the blacksmith knows smithing and guild
+## business, Tobin the innkeeper knows food and rumors, and Sister Ilse keeps the
+## chapel (and, by the story, the crown's hiding place, which she can never reveal).
 ## Switch tabs to talk to each one; switching away counts as walking away, so the
 ## NPC forms a memory of the conversation. Save and load slots keep what NPCs
 ## remember. Press F3 to see the prompt the model received.
@@ -7,7 +10,11 @@ extends Control
 const DialogueUI := preload("res://addons/npc_dialogue/ui/dialogue_ui.gd")
 const DebugOverlay := preload("res://addons/npc_dialogue/ui/debug_overlay.gd")
 const DemoGame := preload("res://demo/demo_game.gd")
-const CHARACTERS := ["res://data/characters/mira.json", "res://data/characters/tobin.json"]
+const CHARACTERS := [
+	"res://data/characters/mira.json",
+	"res://data/characters/tobin.json",
+	"res://data/characters/ilse.json",
+]
 const SAVE_PATH := "user://saves/slot_%d/npc_state.json"
 
 var _game := DemoGame.new()
@@ -39,7 +46,7 @@ func _ready() -> void:
 	_tabs.offset_bottom = -70
 	add_child(_tabs)
 	for path in CHARACTERS:
-		var character := NPCCharacter.from_json(path)
+		var character := NPCCharacter.load_sheet(path)
 		if character == null:
 			continue
 		var ui := DialogueUI.new()
@@ -90,6 +97,26 @@ func _ready() -> void:
 	_refresh_quest_button()
 
 	add_child(DebugOverlay.new())
+	if "--npc-selftest" in OS.get_cmdline_user_args():
+		_self_test()
+
+
+## Checks an exported build from the command line, with no window needed:
+##     InteractiveNPC.console.exe --headless -- --npc-selftest
+## One turn with Mira on the backend the settings pick, printed; then quits with
+## 0 if the reply came back, parsed, and passed the checks.
+func _self_test() -> void:
+	var mira := NPCCharacter.load_sheet(CHARACTERS[0])
+	NPCDialogue.status_changed.connect(func(_status, message):
+		if not message.is_empty() and not message.begins_with("Downloading"):
+			print("status: ", message))
+	var started := Time.get_ticks_msec()
+	var res: Dictionary = await NPCDialogue.talk(mira, "Who comes to collect the guild's money?")
+	print("backend: %s, lore search: %s" % [NPCDialogue.provider.get("backend_name"),
+		"embeddings" if NPCDialogue.lore.has_embeddings else "names only"])
+	print("reply after %.1f s (ok %s, fallback %s): %s" % [(Time.get_ticks_msec() - started) / 1000.0,
+		res.ok, res.get("fallback", false), res.get("text", res.get("error", ""))])
+	get_tree().quit(0 if res.ok and not res.get("fallback", false) else 1)
 
 
 func _current_ui() -> Node:

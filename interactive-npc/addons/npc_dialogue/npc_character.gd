@@ -1,3 +1,4 @@
+@tool
 class_name NPCCharacter
 extends Resource
 ## One NPC's character sheet. Load it from JSON with NPCCharacter.from_json(path),
@@ -36,6 +37,18 @@ extends Resource
 @export var greeting_lines: Array[String] = []
 @export var fallback_lines: Array[String] = []
 @export var inventory_ref := ""
+
+
+## Loads a character sheet from a .json file, or a saved NPCCharacter resource
+## (.tres or .res, made in the inspector). Returns null (and logs why) on failure.
+static func load_sheet(path: String) -> NPCCharacter:
+	if path.get_extension().to_lower() == "json":
+		return from_json(path)
+	var loaded: Resource = load(path) if ResourceLoader.exists(path) else null
+	if loaded is NPCCharacter:
+		return loaded
+	push_error("Not an NPCCharacter resource or character sheet: %s" % path)
+	return null
 
 
 ## Loads a character sheet from a JSON file. Returns null (and logs why) if the
