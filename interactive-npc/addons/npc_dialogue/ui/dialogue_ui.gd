@@ -10,6 +10,8 @@ extends PanelContainer
 signal left
 
 @export var character: NPCCharacter
+## Smallest height of the chat log, in pixels. Lower it to fit a smaller box.
+@export var log_min_height := 240
 ## Passed to NPCDialogue.talk each turn (trust, game_state, ...).
 var context := {}
 
@@ -130,7 +132,7 @@ func _build() -> void:
 	_log.scroll_following = true
 	_log.selection_enabled = true
 	_log.size_flags_vertical = Control.SIZE_EXPAND_FILL
-	_log.custom_minimum_size = Vector2(0, 240)
+	_log.custom_minimum_size = Vector2(0, log_min_height)
 	box.add_child(_log)
 
 	_streaming = Label.new()

@@ -12,6 +12,8 @@ func _initialize() -> void:
 
 
 func _run() -> void:
+	# Headless runs default to a square screen; use the game's real window size.
+	root.size = Vector2i(ProjectSettings.get_setting("display/window/size/viewport_width"), ProjectSettings.get_setting("display/window/size/viewport_height"))
 	var world: Node = load("res://game/world.tscn").instantiate()
 	root.add_child(world)
 	var player: CharacterBody2D = world._player
@@ -33,6 +35,11 @@ func _run() -> void:
 	var chat: Node = world._active_chat
 	_check(chat != null and chat.character.id == &"mira", "E next to Mira opens her chat")
 	_check(player.frozen, "player can't walk while chatting")
+	await process_frame
+	var screen := root.get_visible_rect()
+	var entry: Rect2 = chat._line.get_global_rect()
+	_check(screen.encloses(entry) and entry.size.y > 0, "the text entry is on screen (%s inside %s)" % [entry, screen])
+	_check(chat._line.has_focus(), "the text entry has focus, ready to type")
 
 	chat._on_submit("What do you do here?")
 	while chat.is_thinking():

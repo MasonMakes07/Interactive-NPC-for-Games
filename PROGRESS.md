@@ -47,7 +47,7 @@ Everything lives in the Godot project at `interactive-npc/`.
 - `world.txt`: shared world summary, added to every NPC's prompt.
 - `lore/eastwatch.json`: 41 world facts, each tagged by who would know it. `crown_location` and `regent_ambition` use tags no NPC has, as a scoping test.
 
-**Rough game:** `game/world.tscn`. A top-down town: walk with WASD or the arrow keys, press E next to Mira (outside her forge) or Tobin (outside the inn) to chat, Esc or Leave to walk away. A loading screen holds the game until the model is ready (with Retry if Ollama isn't running). Uses the same items and quests as the demo; F3 shows the prompt. Files: `game/world.gd`, `game/player.gd`, `game/npc.gd`.
+**Rough game:** `game/world.tscn`. A top-down town: walk with WASD or the arrow keys, press E next to Mira (outside her forge) or Tobin (outside the inn) to chat, Esc or Leave to walk away. A loading screen holds the game until the model is ready (with Retry if Ollama isn't running). Uses the same items and quests as the demo; F3 shows the prompt. Mira, Tobin, and Sister Ilse (outside the chapel). Everything is drawn in code, no image files: `game/town.gd` (ground, paths, square, props, wall), `game/building.gd`, `game/tree.gd`, `game/figure.gd` (people), `game/ui_theme.gd` (the dark-wood UI look); `game/world.gd` puts it together. `tests/smoke/screenshots.gd` renders screenshots (run without `--headless`).
 
 **Demo:** `demo/main.tscn` (the main scene) has tabs for Mira and Tobin, a Leave button (or switch tabs) to end a conversation so the NPC forms a memory, Save/Load with three slots, items and tasks NPCs can hand out (`demo/demo_game.gd`, with what you carry shown at the top), and a button that completes the `clear_bandits` story event.
 

@@ -1,24 +1,40 @@
 extends Node2D
-## A rough little town to walk around in and talk to NPCs.
+## A little town to walk around in and talk to NPCs.
 ##   WASD / arrows: move      E: talk to the NPC you're next to
 ##   Esc or "Leave": end the conversation      F3: show the prompt the model saw
 ## The model loads when the game starts; you can't move until it's ready.
 ## NPCs can hand out items and tasks (demo/demo_game.gd); the top bar shows yours.
+## Everything is drawn in code (town.gd, building.gd, tree.gd, figure.gd).
 
 const Player := preload("res://game/player.gd")
 const NPC := preload("res://game/npc.gd")
+const Building := preload("res://game/building.gd")
+const TreeScript := preload("res://game/tree.gd")
+const Town := preload("res://game/town.gd")
+const UITheme := preload("res://game/ui_theme.gd")
 const DialogueUI := preload("res://addons/npc_dialogue/ui/dialogue_ui.gd")
 const DebugOverlay := preload("res://addons/npc_dialogue/ui/debug_overlay.gd")
 const DemoGame := preload("res://demo/demo_game.gd")
 
 const WORLD_SIZE := Vector2(1600, 1000)
+const CAMERA_ZOOM := 1.35
+## How far the view slides up while chatting, so the NPC shows above the chat box.
+const CHAT_CAMERA_SHIFT := 130.0
+const TREES := [
+	Vector2(130, 180), Vector2(160, 560), Vector2(110, 760), Vector2(230, 900), Vector2(400, 860),
+	Vector2(590, 170), Vector2(1010, 160), Vector2(1470, 170), Vector2(1440, 560), Vector2(1500, 760),
+	Vector2(1360, 900), Vector2(1170, 870), Vector2(320, 640), Vector2(1270, 640),
+]
 
 var _game := DemoGame.new()
+var _entities: Node2D  # y-sorted: lower on screen draws in front
 var _player: CharacterBody2D
+var _camera: Camera2D
 var _npcs: Array[Node] = []
 var _talk_hint: Label
 var _hud: Label
 var _ui_layer: CanvasLayer
+var _ui_root: Control
 var _chats := {}  # npc id -> DialogueUI, kept so each NPC's chat log survives
 var _active_chat: Node
 var _loading: Control
@@ -29,21 +45,38 @@ var _started := false
 
 func _ready() -> void:
 	_game.connect_to(NPCDialogue)
+	# Late-afternoon light over everything in the world (not the UI).
+	var light := CanvasModulate.new()
+	light.color = Color(1.0, 0.94, 0.86)
+	add_child(light)
+	_entities = Node2D.new()
+	_entities.y_sort_enabled = true
 	_build_town()
-	_spawn_npc("res://data/characters/mira.json", Vector2(390, 400), Color(0.85, 0.45, 0.25))
-	_spawn_npc("res://data/characters/tobin.json", Vector2(1190, 400), Color(0.55, 0.75, 0.35))
-	_spawn_player(Vector2(800, 680))
+	add_child(_entities)
+	_spawn_npc("res://data/characters/mira.json", Vector2(330, 405), {
+		"body": Color(0.55, 0.22, 0.15), "apron": Color(0.36, 0.26, 0.17),
+		"skin": Color(0.9, 0.7, 0.55), "hair": Color(0.16, 0.1, 0.08)})
+	_spawn_npc("res://data/characters/tobin.json", Vector2(1260, 405), {
+		"body": Color(0.33, 0.48, 0.27), "apron": Color(0.88, 0.85, 0.76),
+		"skin": Color(0.96, 0.78, 0.63), "hair": Color(0.62, 0.6, 0.58)})
+	_spawn_npc("res://data/characters/ilse.json", Vector2(855, 300), {
+		"body": Color(0.86, 0.84, 0.76), "skin": Color(0.95, 0.8, 0.68),
+		"hood": Color(0.97, 0.96, 0.93)})
+	_spawn_player(Vector2(800, 690))
 	_build_ui()
 	NPCDialogue.status_changed.connect(_on_status_changed)
 	_on_status_changed(NPCDialogue.status, NPCDialogue.status_message)
 
 
 func _process(_delta: float) -> void:
-	var npc := _npc_in_reach()
-	_talk_hint.visible = _started and _active_chat == null and npc != null
-	if _talk_hint.visible:
-		_talk_hint.text = "[E] Talk to %s" % npc.character.display_name
-		_talk_hint.position = npc.global_position + Vector2(-80, -70)
+	var npc := _npc_in_reach() if _started and _active_chat == null else null
+	for other in _npcs:
+		if other.highlighted != (other == npc):
+			other.highlighted = other == npc
+	_talk_hint.visible = npc != null
+	if npc:
+		_talk_hint.text = "E  Talk to %s" % npc.character.display_name
+		_talk_hint.position = npc.global_position + Vector2(-90, 10)
 
 
 func _unhandled_input(event: InputEvent) -> void:
@@ -83,16 +116,21 @@ func _open_chat(npc: Node) -> void:
 		ui.set_anchors_preset(Control.PRESET_BOTTOM_WIDE)
 		ui.offset_left = 40
 		ui.offset_right = -40
+		ui.log_min_height = 130
 		ui.offset_top = -330
-		ui.offset_bottom = -20
+		ui.offset_bottom = -16
+		# If the chat box needs more room than this, grow upward. Growing down (the
+		# default) pushed the text entry off the bottom of the screen.
+		ui.grow_vertical = Control.GROW_DIRECTION_BEGIN
 		ui.left.connect(_close_chat)
-		_ui_layer.add_child(ui)  # its _ready greets the player
+		_ui_root.add_child(ui)  # its _ready greets the player
 		_chats[npc.character.id] = ui
 	else:
 		ui.show()
 		ui.start_conversation()
 	_active_chat = ui
 	ui.focus_input.call_deferred()
+	create_tween().tween_property(_camera, "offset", Vector2(0, CHAT_CAMERA_SHIFT), 0.35).set_trans(Tween.TRANS_SINE).set_ease(Tween.EASE_OUT)
 
 
 func _close_chat() -> void:
@@ -101,6 +139,7 @@ func _close_chat() -> void:
 	_active_chat.hide()
 	_active_chat = null
 	_player.frozen = false
+	create_tween().tween_property(_camera, "offset", Vector2.ZERO, 0.35).set_trans(Tween.TRANS_SINE).set_ease(Tween.EASE_OUT)
 
 
 # --- Loading ------------------------------------------------------------------
@@ -115,7 +154,7 @@ func _on_status_changed(status: int, message: String) -> void:
 			_player.frozen = false
 		NPCDialogue.Status.ERROR:
 			_loading_label.text = message
-			_loading_label.modulate = Color(1, 0.5, 0.5)
+			_loading_label.modulate = Color(1, 0.55, 0.5)
 			_retry.show()
 		_:
 			_loading_label.text = message if not message.is_empty() else "Loading..."
@@ -126,65 +165,83 @@ func _on_status_changed(status: int, message: String) -> void:
 # --- Building the world --------------------------------------------------------
 
 func _build_town() -> void:
-	var ground := ColorRect.new()
-	ground.color = Color(0.36, 0.45, 0.3)
-	ground.size = WORLD_SIZE
-	add_child(ground)
-	var square := ColorRect.new()
-	square.color = Color(0.55, 0.5, 0.42)
-	square.position = Vector2(500, 450)
-	square.size = Vector2(600, 330)
-	add_child(square)
+	var town := Town.new()
+	town.world_size = WORLD_SIZE
+	town.paths = [
+		PackedVector2Array([Vector2(390, 360), Vector2(390, 420), Vector2(560, 470)]),
+		PackedVector2Array([Vector2(1200, 360), Vector2(1200, 420), Vector2(1040, 470)]),
+		PackedVector2Array([Vector2(800, 260), Vector2(800, 450)]),
+		PackedVector2Array([Vector2(800, 780), Vector2(800, 990)]),
+	]
+	add_child(town)
 
-	# Buildings and the town wall block movement.
-	_add_block(Rect2(250, 200, 280, 160), Color(0.3, 0.3, 0.33), "Mira's Forge")
-	_add_block(Rect2(1050, 200, 300, 160), Color(0.45, 0.32, 0.2), "The Crooked Lantern")
-	_add_block(Rect2(700, 120, 200, 140), Color(0.6, 0.6, 0.55), "Chapel")
-	var wall := 24.0
-	_add_block(Rect2(0, 0, WORLD_SIZE.x, wall), Color(0.4, 0.38, 0.34))
-	_add_block(Rect2(0, WORLD_SIZE.y - wall, WORLD_SIZE.x, wall), Color(0.4, 0.38, 0.34))
-	_add_block(Rect2(0, 0, wall, WORLD_SIZE.y), Color(0.4, 0.38, 0.34))
-	_add_block(Rect2(WORLD_SIZE.x - wall, 0, wall, WORLD_SIZE.y), Color(0.4, 0.38, 0.34))
+	_add_building(Rect2(250, 200, 280, 160), Color(0.45, 0.43, 0.42), Color(0.3, 0.27, 0.27), "Mira's Forge", "forge")
+	_add_building(Rect2(1050, 200, 300, 160), Color(0.62, 0.5, 0.36), Color(0.45, 0.22, 0.15), "The Crooked Lantern", "inn")
+	_add_building(Rect2(700, 120, 200, 140), Color(0.78, 0.76, 0.7), Color(0.36, 0.38, 0.45), "Chapel of the Dawn Mother", "chapel")
+	for i in TREES.size():
+		var tree := TreeScript.new()
+		tree.position = TREES[i]
+		tree.variety = i
+		_entities.add_child(tree)
+
+	# Invisible blockers: the town wall (drawn by town.gd, with a gate in the
+	# south wall that stays shut for now) and the well.
+	var wall := town.wall_thickness
+	_add_blocker(Rect2(0, 0, WORLD_SIZE.x, wall))
+	_add_blocker(Rect2(0, WORLD_SIZE.y - wall, WORLD_SIZE.x, wall))
+	_add_blocker(Rect2(0, 0, wall, WORLD_SIZE.y))
+	_add_blocker(Rect2(WORLD_SIZE.x - wall, 0, wall, WORLD_SIZE.y))
+	var well := StaticBody2D.new()
+	well.position = town.well_at
+	var well_shape := CollisionShape2D.new()
+	well_shape.shape = CircleShape2D.new()
+	well_shape.shape.radius = 26.0
+	well.add_child(well_shape)
+	add_child(well)
+	for prop in town.props:
+		var size: Vector2 = Town.PROP_SIZES[prop.kind]
+		_add_blocker(Rect2(prop.at - Vector2(size.x / 2.0, size.y), size))
 
 
-func _add_block(rect: Rect2, color: Color, label_text := "") -> void:
+func _add_building(footprint: Rect2, wall_color: Color, roof_color: Color, title: String, kind: String) -> void:
+	var building := Building.new()
+	building.size = footprint.size
+	building.position = Vector2(footprint.get_center().x, footprint.end.y)
+	building.wall_color = wall_color
+	building.roof_color = roof_color
+	building.title = title
+	building.kind = kind
+	_entities.add_child(building)
+
+
+func _add_blocker(rect: Rect2) -> void:
 	var body := StaticBody2D.new()
 	body.position = rect.get_center()
 	var shape := CollisionShape2D.new()
-	var box := RectangleShape2D.new()
-	box.size = rect.size
-	shape.shape = box
+	shape.shape = RectangleShape2D.new()
+	shape.shape.size = rect.size
 	body.add_child(shape)
-	var visual := ColorRect.new()
-	visual.color = color
-	visual.size = rect.size
-	visual.position = -rect.size / 2
-	body.add_child(visual)
-	if not label_text.is_empty():
-		var label := Label.new()
-		label.text = label_text
-		label.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
-		label.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
-		label.size = rect.size
-		label.position = -rect.size / 2
-		body.add_child(label)
 	add_child(body)
 
 
-func _spawn_npc(sheet_path: String, at: Vector2, color: Color) -> void:
+func _spawn_npc(sheet_path: String, at: Vector2, look: Dictionary) -> void:
 	var npc := NPC.new()
 	npc.sheet_path = sheet_path
-	npc.color = color
+	npc.look = look
 	npc.position = at
-	add_child(npc)
+	_entities.add_child(npc)
 	_npcs.append(npc)
 
 
 func _spawn_player(at: Vector2) -> void:
 	_player = Player.new()
 	_player.position = at
-	add_child(_player)
+	_entities.add_child(_player)
 	var camera := Camera2D.new()
+	_camera = camera
+	# Ease into the world's edge instead of stopping hard at it.
+	camera.limit_smoothed = true
+	camera.zoom = Vector2(CAMERA_ZOOM, CAMERA_ZOOM)
 	camera.limit_left = 0
 	camera.limit_top = 0
 	camera.limit_right = int(WORLD_SIZE.x)
@@ -193,10 +250,12 @@ func _spawn_player(at: Vector2) -> void:
 	_player.add_child(camera)
 
 	_talk_hint = Label.new()
-	_talk_hint.size = Vector2(160, 20)
+	_talk_hint.size = Vector2(180, 20)
 	_talk_hint.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
-	_talk_hint.add_theme_color_override("font_outline_color", Color.BLACK)
-	_talk_hint.add_theme_constant_override("outline_size", 4)
+	_talk_hint.add_theme_font_size_override("font_size", 13)
+	_talk_hint.add_theme_color_override("font_color", UITheme.ACCENT.lightened(0.3))
+	_talk_hint.add_theme_color_override("font_outline_color", Color(0.1, 0.07, 0.05))
+	_talk_hint.add_theme_constant_override("outline_size", 5)
 	_talk_hint.z_index = 10
 	add_child(_talk_hint)
 
@@ -204,31 +263,43 @@ func _spawn_player(at: Vector2) -> void:
 func _build_ui() -> void:
 	_ui_layer = CanvasLayer.new()
 	add_child(_ui_layer)
+	_ui_root = Control.new()
+	_ui_root.set_anchors_preset(Control.PRESET_FULL_RECT)
+	_ui_root.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	_ui_root.theme = UITheme.make()
+	_ui_layer.add_child(_ui_root)
 
+	var hud_panel := PanelContainer.new()
+	hud_panel.position = Vector2(14, 12)
+	_ui_root.add_child(hud_panel)
 	_hud = Label.new()
-	_hud.position = Vector2(16, 10)
-	_hud.add_theme_color_override("font_outline_color", Color.BLACK)
-	_hud.add_theme_constant_override("outline_size", 4)
-	_ui_layer.add_child(_hud)
+	_hud.add_theme_font_size_override("font_size", 14)
+	hud_panel.add_child(_hud)
 	_game.changed.connect(_refresh_hud)
 	_refresh_hud()
 
 	_loading = ColorRect.new()
-	_loading.color = Color(0.08, 0.08, 0.1)
+	_loading.color = Color(0.07, 0.05, 0.04)
 	_loading.set_anchors_preset(Control.PRESET_FULL_RECT)
-	_ui_layer.add_child(_loading)
+	_ui_root.add_child(_loading)
 	var box := VBoxContainer.new()
 	box.set_anchors_preset(Control.PRESET_CENTER)
 	box.alignment = BoxContainer.ALIGNMENT_CENTER
-	box.add_theme_constant_override("separation", 16)
+	box.add_theme_constant_override("separation", 14)
 	box.grow_horizontal = Control.GROW_DIRECTION_BOTH
 	box.grow_vertical = Control.GROW_DIRECTION_BOTH
 	_loading.add_child(box)
 	var title := Label.new()
 	title.text = "Eastwatch"
 	title.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
-	title.add_theme_font_size_override("font_size", 40)
+	title.add_theme_font_size_override("font_size", 56)
+	title.add_theme_color_override("font_color", UITheme.ACCENT)
 	box.add_child(title)
+	var subtitle := Label.new()
+	subtitle.text = "a frontier town on the edge of the Ashen Marches"
+	subtitle.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	subtitle.modulate = Color(1, 1, 1, 0.6)
+	box.add_child(subtitle)
 	_loading_label = Label.new()
 	_loading_label.text = "Loading..."
 	_loading_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
@@ -245,4 +316,4 @@ func _build_ui() -> void:
 func _refresh_hud() -> void:
 	var items := ", ".join(_game.player_items) if not _game.player_items.is_empty() else "nothing"
 	var quests := ", ".join(_game.player_quests) if not _game.player_quests.is_empty() else "none"
-	_hud.text = "You carry: %s     Your tasks: %s\nWASD/arrows: move   E: talk   Esc: leave   F3: prompt" % [items, quests]
+	_hud.text = "You carry: %s\nYour tasks: %s\nWASD move  ·  E talk  ·  Esc leave  ·  F3 prompt" % [items, quests]
