@@ -1,5 +1,6 @@
 extends SceneTree
-## Plays the rough game headless: waits for the model to load, walks the player up
+## Plays the rough game headless: checks the player can move while the model
+## loads, waits for it to load, walks the player up
 ## to Mira, presses E, says something, gets a reply, and presses Esc to leave.
 ## Run from the repo root, with Ollama running:
 ##     godot --headless --path interactive-npc -s res://tests/smoke/game_smoke.gd
@@ -19,11 +20,17 @@ func _run() -> void:
 	var player: CharacterBody2D = world._player
 
 	var waited := 0.0
-	while not world._started and waited < 60.0:
+	while not world._started and waited < 10.0:
+		await create_timer(0.1).timeout
+		waited += 0.1
+	_check(world._started and waited < 3.0, "title card gone after %.1f s" % waited)
+	_check(not player.frozen, "player can move while the model loads")
+	# Autoloads can't be named in a SceneTree script; look it up instead.
+	var dialogue: Node = root.get_node("NPCDialogue")
+	while dialogue.status != dialogue.Status.READY and waited < 60.0:
 		await create_timer(0.25).timeout
 		waited += 0.25
-	_check(world._started, "model loaded and loading screen hidden (%.1f s)" % waited)
-	_check(not player.frozen, "player can move once loaded")
+	_check(dialogue.status == dialogue.Status.READY and not world._load_status.visible, "model loaded and the loading line hidden (%.1f s)" % waited)
 
 	_press(KEY_E)
 	_check(world._active_chat == null, "E does nothing away from NPCs")

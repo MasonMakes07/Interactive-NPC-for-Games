@@ -133,6 +133,35 @@ func test_end_all_conversations_waits_for_memories() -> void:
 	assert_eq(dialogue.memory.memories("tobin").size(), 1)
 
 
+func test_replies_go_ahead_of_queued_memories() -> void:
+	await dialogue.talk(tobin, "Hello.")
+	mock.replies = [MockProvider.json_reply("Busy."), MockProvider.json_reply("Still busy."), MockProvider.memory_reply("Tobin's memory.")]
+	mock.delay_sec = 0.1
+	dialogue.talk(mira, "Hello.")  # running
+	dialogue.end_conversation(tobin)  # queued
+	var res: Dictionary = await dialogue.talk(mira, "Got work?")  # goes ahead of Tobin's memory
+	assert_eq(res.text, "Still busy.")
+	assert_eq(mock.calls.back().messages.back().content, "Got work?")
+	await wait_for_signal(dialogue.memory_added, 2.0)
+	assert_eq(dialogue.memory.memories("tobin").size(), 1)
+
+
+func test_a_reply_pauses_a_memory_being_formed() -> void:
+	await dialogue.talk(mira, "Hello.")
+	mock.replies = [MockProvider.json_reply("Welcome!"), MockProvider.memory_reply("Mira's memory.")]
+	mock.delay_sec = 0.3
+	dialogue.end_conversation(mira)
+	await wait_frames(2)  # Mira's memory is being formed
+	var started := Time.get_ticks_msec()
+	var res: Dictionary = await dialogue.talk(tobin, "Hello.")
+	assert_eq(res.text, "Welcome!")
+	assert_lt(res.stats.queue_ms, 100, "didn't wait for the memory")
+	assert_lt(Time.get_ticks_msec() - started, 550, "only the reply's own time")
+	await wait_for_signal(dialogue.memory_added, 2.0)
+	assert_eq(dialogue.memory.memories("mira").size(), 1, "the memory still forms afterwards")
+	assert_eq(dialogue.memory.memories("mira")[0].text, "Mira's memory.")
+
+
 func test_reset_forgets_everything() -> void:
 	await _conversation_with_mira("They want a spear.")
 	dialogue.reset(mira)

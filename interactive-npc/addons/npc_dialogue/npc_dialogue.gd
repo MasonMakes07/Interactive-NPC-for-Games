@@ -1,6 +1,7 @@
 extends Node
 ## Autoload "NPCDialogue": the addon's entry point.
-## Queues requests to the model (Ollama generates one reply at a time), keeps
+## Queues requests to the model (Ollama generates one reply at a time; replies to
+## the player go ahead of memories being formed), keeps
 ## short-term history per NPC, builds each prompt with PromptBuilder, and tracks
 ## what NPCs remember about the player.
 ##
@@ -151,6 +152,8 @@ class Request:
 	var transcript: Array
 	var started_ms := Time.get_ticks_msec()
 	var done := false
+	## Set on a running summary when a talk request cuts in; it's then queued again.
+	var preempted := false
 	var result: Dictionary
 
 
@@ -419,7 +422,17 @@ func make_provider(backend_id: String) -> Node:
 
 
 func _enqueue(req: Request) -> Dictionary:
-	_queue.append(req)
+	if req.kind == "talk":
+		# The player is waiting on a reply; memories can wait. Go ahead of queued
+		# summaries (but behind other replies), and pause a summary that's running:
+		# it's cancelled now and starts over after the reply.
+		var at := _queue.find_custom(func(r): return r.kind == "summarize")
+		_queue.insert(at if at >= 0 else _queue.size(), req)
+		if _current and _current.kind == "summarize" and not _current.preempted:
+			_current.preempted = true
+			provider.cancel()
+	else:
+		_queue.append(req)
 	_pump()
 	if not req.done:
 		await req.finished
@@ -713,6 +726,11 @@ func _summarize(req: Request) -> void:
 		"num_predict": 150,
 	}, ResponseParser.MEMORY_SCHEMA)
 	_current = null
+	if req.preempted and res.error == "cancelled":
+		# A reply cut in: form this memory once the queue's replies are done.
+		req.preempted = false
+		_queue.append(req)
+		return
 	var formed: Variant = null
 	var error: String = res.error
 	if res.ok:

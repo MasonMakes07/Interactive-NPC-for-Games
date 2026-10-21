@@ -20,10 +20,40 @@ Runs on a local model through [Ollama](https://ollama.com) while you develop, or
 bundled [llama.cpp](https://github.com/ggml-org/llama.cpp) server in a shipped game,
 so players install nothing.
 
+![A self-playing tour of the demo town: Mira says she's never heard where the crown is hidden, forms a memory of the question when the player leaves, and brings it up when they come back. Sister Ilse won't discuss the crown's hiding place.](docs/demo.gif)
+
+*Recorded live, in real time, with `tests/smoke/demo_tour.gd`. Every reply comes from the model as you watch.*
+
+## Results
+
+Measured on a desktop with an RTX 2060 (6 GB), `qwen3:4b-instruct` on Ollama.
+
+| | |
+|---|---|
+| **Eval pass rate** | **97%** of replies pass every check (393 of 405): 81 trick questions × 5 runs across three NPCs, covering prompt injection, anachronisms, questions outside an NPC's knowledge, secrets, and story progress |
+| **Structured output** | 100% of replies parse as valid JSON; 92% are used on the first try, the rest after one retry or a fallback line |
+| **Lore leaks** | 14 replies that named a `never_reveal` secret were caught and replaced before the player saw them |
+| **Validator false positives** | 0.2% of replies (1 of 44 rejections) |
+| **Time to first words** | 0.3 to 0.6 s (streamed); a full reply in about 1.1 to 1.5 s |
+| **Ready to talk** | Player can walk after 1.5 s; the model finishes loading in the background (2 to 4 s warm, ~30 s from a cold disk) |
+| **Tests** | 190 unit tests on a mock backend, plus end-to-end smoke tests against the real model |
+
+What changed latency the most was measurement. The first benchmark showed up to 17 s
+before the first words; that turned out to be another app holding the GPU, so the
+model ran on the CPU. With the GPU free, the one real stall left was a reply waiting
+behind a memory being summarized. Letting replies jump the queue (and pause the
+summary) cut that case from **0.96 s to 0.28 s**. Full reports:
+[`latest.md`](interactive-npc/tests/evals/results/latest.md) (evals),
+[`latency.md`](interactive-npc/tests/evals/results/latency.md) (benchmark).
+
+**How it works:** [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) walks through one turn,
+from the player's line to the checked reply, and explains the design decisions.
+
 **Pinned version: Godot 4.7.2** (standard build, not .NET). Other 4.7.x releases
 should work; everything here was tested on 4.7.2.
 
 ## Contents
+- [Results](#results)
 - [Quick start (this repo's demo)](#quick-start-this-repos-demo)
 - [Add it to your own project](#add-it-to-your-own-project)
 - [Character sheets](#character-sheets)
@@ -253,7 +283,14 @@ Microsoft Visual C++ runtime, which nearly every Windows PC already has.
 Measured with `qwen3:4b-instruct` (Q4_K_M, 2.5 GB) and `nomic-embed-text`; prompts run
 about 800 to 1,500 tokens.
 
-HARDWARE_TABLE
+| Machine | Where the model ran | Ready to talk | First words | Full reply (~60 tokens) |
+|---|---|---|---|---|
+| Desktop: RTX 2060 6 GB, Ryzen 5 3600, 16 GB | GPU (100%) | 4 s (model files cached), ~30 s from a cold disk | **0.3 to 0.6 s** | about 1.1 s |
+| Same desktop, GPU full from other apps | CPU (Ollama fell back) | 38 s | 2 to 4 s | 20 to 24 s |
+
+Measured with `tests/smoke/latency_bench.gd`. If replies are slow, run `ollama ps`:
+anything less than `100% GPU` means part of the model is running on the CPU. Close
+games and other apps holding video memory, then restart Ollama.
 
 A 4B model needs about 3.5 GB of RAM or VRAM; with embeddings, plan on 4 GB. Smaller
 1-3B instruct models answer faster but invent more; larger ones follow the rules better.
@@ -274,6 +311,9 @@ From the repo root (replace `godot` with your Godot 4.7.2 executable):
 | NPCs give items and quests, but nothing they don't have | `... -s res://tests/smoke/phase6_actions.gd` | Ollama |
 | Bundled llama.cpp end to end | `... -s res://tests/smoke/phase10_llama.gd` | No Ollama: downloads the models |
 | One turn: full prompt and raw reply | `... -s res://tests/smoke/one_turn.gd -- tobin "Heard any rumors?"` | Ollama |
+| The game, played end to end | `... -s res://tests/smoke/game_smoke.gd` | Ollama |
+| Latency: startup and each reply, broken down by stage | `... -s res://tests/smoke/latency_bench.gd -- --runs=3` | Ollama |
+| Self-playing demo tour (for a video; no `--headless`) | `godot --path interactive-npc -s res://tests/smoke/demo_tour.gd` | Ollama |
 
 The eval report goes to `interactive-npc/tests/evals/results/latest.md`. Replies vary
 from run to run, so compare several runs before deciding a change helped.

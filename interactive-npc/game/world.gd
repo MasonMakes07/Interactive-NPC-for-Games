@@ -2,7 +2,9 @@ extends Node2D
 ## A little town to walk around in and talk to NPCs.
 ##   WASD / arrows: move      E: talk to the NPC you're next to
 ##   Esc or "Leave": end the conversation      F3: show the prompt the model saw
-## The model loads when the game starts; you can't move until it's ready.
+## The model loads in the background when the game starts: after a short title
+## card you can walk around (and even start talking) while it loads; the top bar
+## shows how loading is going, and a first reply just waits for it.
 ## NPCs can hand out items and tasks (demo/demo_game.gd); the top bar shows yours.
 ## Everything is drawn in code (town.gd, building.gd, tree.gd, figure.gd).
 
@@ -20,6 +22,8 @@ const WORLD_SIZE := Vector2(1600, 1000)
 const CAMERA_ZOOM := 1.35
 ## How far the view slides up while chatting, so the NPC shows above the chat box.
 const CHAT_CAMERA_SHIFT := 130.0
+## How long the title card shows before the player can move.
+const TITLE_CARD_SEC := 1.5
 const TREES := [
 	Vector2(130, 180), Vector2(160, 560), Vector2(110, 760), Vector2(230, 900), Vector2(400, 860),
 	Vector2(590, 170), Vector2(1010, 160), Vector2(1470, 170), Vector2(1440, 560), Vector2(1500, 760),
@@ -33,6 +37,7 @@ var _camera: Camera2D
 var _npcs: Array[Node] = []
 var _talk_hint: Label
 var _hud: Label
+var _load_status: Label
 var _ui_layer: CanvasLayer
 var _ui_root: Control
 var _chats := {}  # npc id -> DialogueUI, kept so each NPC's chat log survives
@@ -40,7 +45,9 @@ var _active_chat: Node
 var _loading: Control
 var _loading_label: Label
 var _retry: Button
+## True once the title card is gone and the player can move. The model may still be loading.
 var _started := false
+var _title_done := false
 
 
 func _ready() -> void:
@@ -66,6 +73,9 @@ func _ready() -> void:
 	_build_ui()
 	NPCDialogue.status_changed.connect(_on_status_changed)
 	_on_status_changed(NPCDialogue.status, NPCDialogue.status_message)
+	get_tree().create_timer(TITLE_CARD_SEC).timeout.connect(func():
+		_title_done = true
+		_try_start())
 
 
 func _process(_delta: float) -> void:
@@ -145,21 +155,33 @@ func _close_chat() -> void:
 # --- Loading ------------------------------------------------------------------
 
 func _on_status_changed(status: int, message: String) -> void:
+	_load_status.visible = status != NPCDialogue.Status.READY
+	_load_status.text = "Waking the townsfolk: %s" % (message if not message.is_empty() else "Loading...")
+	_load_status.modulate = Color(1, 0.55, 0.5) if status == NPCDialogue.Status.ERROR else Color(1, 1, 1, 0.75)
 	if _started:
-		return  # once playing, connection problems show in the chat box instead
-	match status:
-		NPCDialogue.Status.READY:
-			_started = true
-			_loading.hide()
-			_player.frozen = false
-		NPCDialogue.Status.ERROR:
-			_loading_label.text = message
-			_loading_label.modulate = Color(1, 0.55, 0.5)
-			_retry.show()
-		_:
-			_loading_label.text = message if not message.is_empty() else "Loading..."
-			_loading_label.modulate = Color.WHITE
-			_retry.hide()
+		return  # once playing, problems show in the top bar and the chat box
+	if status == NPCDialogue.Status.ERROR:
+		# Nothing to talk to: stay on the title card so the player sees why.
+		_loading_label.text = message
+		_loading_label.modulate = Color(1, 0.55, 0.5)
+		_retry.show()
+	else:
+		_loading_label.text = message if not message.is_empty() else "Loading..."
+		_loading_label.modulate = Color.WHITE
+		_retry.hide()
+		_try_start()
+
+
+## Hides the title card and lets the player move, once it has shown long enough
+## and the backend hasn't failed. The model can still be loading.
+func _try_start() -> void:
+	if _started or not _title_done or NPCDialogue.status == NPCDialogue.Status.ERROR:
+		return
+	_started = true
+	_player.frozen = false
+	var fade := create_tween()
+	fade.tween_property(_loading, "modulate:a", 0.0, 0.4)
+	fade.tween_callback(_loading.hide)
 
 
 # --- Building the world --------------------------------------------------------
@@ -272,9 +294,14 @@ func _build_ui() -> void:
 	var hud_panel := PanelContainer.new()
 	hud_panel.position = Vector2(14, 12)
 	_ui_root.add_child(hud_panel)
+	var hud_lines := VBoxContainer.new()
+	hud_panel.add_child(hud_lines)
 	_hud = Label.new()
 	_hud.add_theme_font_size_override("font_size", 14)
-	hud_panel.add_child(_hud)
+	hud_lines.add_child(_hud)
+	_load_status = Label.new()
+	_load_status.add_theme_font_size_override("font_size", 13)
+	hud_lines.add_child(_load_status)
 	_game.changed.connect(_refresh_hud)
 	_refresh_hud()
 

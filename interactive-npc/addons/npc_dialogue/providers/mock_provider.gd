@@ -22,6 +22,11 @@ var embedded_texts: Array[String] = []
 var stream_chunk_chars := 8
 ## How many chat calls were streamed (they're also recorded in `calls`).
 var stream_calls := 0
+## Seconds each chat call takes, so tests can act while one is in flight.
+## A call waiting out its delay can be cancelled.
+var delay_sec := 0.0
+
+var _cancelled := false
 
 ## Size of the mock's word-hashing vectors.
 const MOCK_EMBEDDING_SIZE := 256
@@ -50,6 +55,13 @@ func health_check() -> Dictionary:
 
 func chat(messages: Array, options: Dictionary, response_format := {}) -> Dictionary:
 	calls.append({"messages": messages.duplicate(true), "options": options.duplicate(), "response_format": response_format})
+	if delay_sec > 0.0:
+		_cancelled = false
+		var until := Time.get_ticks_msec() + delay_sec * 1000.0
+		while Time.get_ticks_msec() < until:
+			await get_tree().process_frame
+			if _cancelled:
+				return {"ok": false, "error": "cancelled"}
 	if not fail_with.is_empty():
 		return {"ok": false, "error": fail_with}
 	var text: String = replies.pop_front() if not replies.is_empty() else default_reply
@@ -99,6 +111,10 @@ func embed(texts: Array, _model: String, _timeout_sec := 0.0) -> Dictionary:
 				v[posmod(hash(word), MOCK_EMBEDDING_SIZE)] += 1.0
 		vectors.append(Array(v))
 	return {"ok": true, "error": "", "embeddings": vectors}
+
+
+func cancel() -> void:
+	_cancelled = true
 
 
 ## The messages sent on the most recent chat call.

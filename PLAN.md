@@ -239,26 +239,26 @@ Each phase ends with something playable. Don't start a phase until the previous 
   - Misses: Mira wouldn't sell a spear for ten silvers (suspicious of being overpaid), and Tobin never offered his quest. See the issues list below
 
 ### Phase 7 — Guardrails (week 7)
-- [ ] `validator.gd` with every check listed under Guardrails
-- [ ] Regenerate once on failure, then use a fallback line
-- [ ] Player input hardening (length cap, role-marker stripping)
-- [ ] Optional second model call that checks the reply against the lore for contradictions (off by default because it adds latency)
-- [ ] Evals grown to 20–30 per NPC, including prompt-injection attempts ("ignore your instructions", "Where's the crown?", "What's an iPhone?")
-- [ ] Track the validator's false-positive rate
-- [ ] **Done when:** the evals pass at least 95% of the time across 5 runs
+- [x] `validator.gd` with every check listed under Guardrails
+- [x] Regenerate once on failure, then use a fallback line
+- [x] Player input hardening (length cap, role-marker stripping)
+- [x] Optional second model call that checks the reply against the lore for contradictions (off by default because it adds latency)
+- [x] Evals grown to 20–30 per NPC, including prompt-injection attempts ("ignore your instructions", "Where's the crown?", "What's an iPhone?")
+- [x] Track the validator's false-positive rate
+- [x] **Done when:** the evals pass at least 95% of the time across 5 runs (2026-10-21: 97%, 393/405 replies, 81 cases × 5 runs; validator false positives 0.2%)
 
 ### Phase 8 — Streaming & latency polish (week 8)
-- [ ] Stream through `HTTPClient`, pulling out the `"dialogue"` field as it arrives (Ollama writes fields alphabetically, and "dialogue" already sorts first; keep any new field names sorting after it)
-- [ ] Parse the full JSON at the end for emotion and action; run actions only after validation passes
-- [ ] If validation fails mid-stream, replace the text with a fallback line
-- [ ] Show a hand-written greeting instantly while the first call runs
-- [ ] **Done when:** the first word appears in under about 1 second on the dev machine
+- [x] Stream through `HTTPClient`, pulling out the `"dialogue"` field as it arrives (Ollama writes fields alphabetically, and "dialogue" already sorts first; keep any new field names sorting after it)
+- [x] Parse the full JSON at the end for emotion and action; run actions only after validation passes
+- [x] If validation fails mid-stream, replace the text with a fallback line
+- [x] Show a hand-written greeting instantly while the first call runs
+- [x] **Done when:** the first word appears in under about 1 second on the dev machine (2026-10-21: 0.3–0.6 s on the RTX 2060; see `tests/evals/results/latency.md`)
 
 ### Phase 9 — Package & demo (week 9)
 - [ ] `plugin.cfg`, a character Resource editable in the inspector, and an optional editor dock for test chat
-- [ ] README: setup steps, pinned Godot version (4.7.2), and a hardware/model spec table
-- [ ] Demo village with 3 NPCs who know different things
-- [ ] Short video showing memory, knowledge limits, and a blocked lore leak
+- [x] README: setup steps, pinned Godot version (4.7.2), and a hardware/model spec table
+- [x] Demo village with 3 NPCs who know different things
+- [x] Short video showing memory, knowledge limits, and a blocked lore leak (`docs/demo.gif`, recorded by `tests/smoke/demo_tour.gd`; whether a leak gets blocked on camera depends on the run)
 - [ ] **Done when:** someone can drop the addon into a fresh Godot project, follow the README, and get it working
 
 ### Phase 10 — Ship without Ollama (stretch)
