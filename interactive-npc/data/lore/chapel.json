@@ -1,0 +1,22 @@
+{
+  "entries": [
+    { "id": "dawn_mother", "tags": ["common_knowledge"],
+      "text": "The people of Varn pray to the Dawn Mother, who is said to bring each new day and to watch over the poor and the sick.",
+      "entities": ["Dawn Mother"], "aliases": ["the Mother", "goddess", "prayer", "pray"] },
+    { "id": "dawn_bell", "tags": ["faith", "eastwatch"],
+      "text": "The chapel bell rings at dawn every morning. Townsfolk say a day begun without it is unlucky.",
+      "entities": [], "aliases": ["bell", "dawn bell"] },
+    { "id": "chapel_alms", "tags": ["faith"],
+      "text": "Every evening the chapel hands out bread to anyone hungry. The flour is bought from the Penn family's mill.",
+      "entities": ["Penn"], "aliases": ["alms", "bread", "the poor", "hungry"] },
+    { "id": "chapel_healing", "tags": ["faith"],
+      "text": "At the chapel, small wounds and fevers are treated with willow bark and honey. Anything worse is sent to Old Maud outside the west gate.",
+      "entities": ["Maud"], "aliases": ["fever", "wound", "healing", "sick"] },
+    { "id": "first_light_feast", "tags": ["faith"],
+      "text": "The Feast of First Light falls at the spring equinox, twelve days from now. The whole town gathers in the square at dawn, and the chapel lights a candle for every household.",
+      "entities": ["Feast of First Light"], "aliases": ["feast", "festival", "equinox", "holiday"] },
+    { "id": "chapel_candles", "tags": ["faith"],
+      "text": "Anyone may light a candle at the chapel for the dead or the missing. A candle costs one copper, and the chapel gives them free to those who can't pay.",
+      "entities": [], "aliases": ["candle", "candles", "the dead", "mourning"] }
+  ]
+}

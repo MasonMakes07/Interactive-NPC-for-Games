@@ -13,11 +13,13 @@ signal changed
 var npc_items := {
 	"mira_shop": ["spear", "iron sword", "horseshoes"],
 	"tobin_inn": ["bread", "mug of ale", "room key"],
+	"ilse_chapel": ["loaf of bread", "candle", "healing salve"],
 }
 ## Tasks each NPC can hand out, keyed by NPC id: {quest id: description}.
 var npc_quests := {
 	"mira": {"wolf_hunt": "Kill the wolf that has been killing sheep in the hills north of town."},
 	"tobin": {"find_cat": "Find Tobin's old gray cat, who hasn't come home for two days."},
+	"ilse": {"deliver_bread": "Take a basket of bread to Old Maud outside the west gate."},
 }
 var player_items: Array[String] = []
 var player_quests: Array[String] = []

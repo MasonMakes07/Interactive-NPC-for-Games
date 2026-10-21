@@ -36,11 +36,14 @@ func _on_turn_finished(npc_id: StringName, prompt: Dictionary, result: Dictionar
 	var lines: Array[String] = ["NPC: %s   (F3 to hide)" % npc_id]
 	if result.ok:
 		var s: Dictionary = result.stats
-		lines.append("Reply: %.2f s (model load %.2f s), %d prompt tokens, %d reply tokens" % [
-			s.total_ms / 1000.0, s.load_ms / 1000.0, s.prompt_tokens, s.reply_tokens])
+		lines.append("Reply: %.2f s (model load %.2f s), first words after %.2f s, %d prompt tokens, %d reply tokens" % [
+			s.total_ms / 1000.0, s.load_ms / 1000.0, s.get("first_words_ms", 0) / 1000.0, s.prompt_tokens, s.reply_tokens])
 		lines.append("Emotion: %s   Relationship delta: %+d   Attempts: %d%s" % [
 			result.emotion, result.relationship_delta, result.attempts,
-			"   FALLBACK (%s)" % result.parse_error if result.fallback else ""])
+			"   FALLBACK, %s (%s)" % [result.fallback_reason, result.parse_error] if result.fallback else ""])
+		for rejected in result.get("rejected_replies", []):
+			var checks: Array = rejected.problems.map(func(p): return "%s: %s" % [p.check, p.detail])
+			lines.append("Turned down (try %d, %s): %s" % [rejected.attempt, "; ".join(checks), rejected.text])
 		if result.action != null:
 			lines.append("Action performed: %s" % NPCDialogue.describe_action(result.action))
 		for rejected in result.rejected_actions:

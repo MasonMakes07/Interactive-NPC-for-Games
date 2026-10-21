@@ -1,3 +1,4 @@
+@tool
 extends RefCounted
 ## Parses the model's JSON reply. SCHEMA is the shape the model is asked for;
 ## Ollama enforces it through the request's "format" field, but the parser still
@@ -52,6 +53,30 @@ const MEMORY_SCHEMA := {
 	},
 	"required": ["memory", "importance"],
 }
+
+
+## What the model returns when checking a reply against the lore.
+const FACT_CHECK_SCHEMA := {
+	"type": "object",
+	"properties": {
+		"contradicts": {"type": "boolean"},
+		"problem": {"type": "string"},
+	},
+	"required": ["contradicts", "problem"],
+}
+
+
+## Parses a fact-check verdict. Returns {ok, error, contradicts, problem}.
+static func parse_fact_check(text: String) -> Dictionary:
+	var body := _extract_object(text)
+	var json := JSON.new()
+	if body.is_empty() or json.parse(body) != OK or not json.data is Dictionary:
+		return _fail("the verdict isn't a JSON object")
+	var contradicts: Variant = json.data.get("contradicts")
+	if not contradicts is bool:
+		return _fail("\"contradicts\" is missing or not true/false")
+	var problem := str(json.data.get("problem", "")).strip_edges()
+	return {"ok": true, "error": "", "contradicts": contradicts, "problem": problem}
 
 
 ## Parses a memory summary. Returns {ok, error, memory, importance}; importance
@@ -115,6 +140,42 @@ static func parse(text: String) -> Dictionary:
 		action = {"name": action_name, "args": args}
 
 	return {"ok": true, "error": "", "dialogue": dialogue, "emotion": emotion, "relationship_delta": delta, "action": action}
+
+
+## The "dialogue" text so far from a reply that is still being written, for
+## showing it as it streams in: escapes decoded, cleaned like the final text.
+## "" until the dialogue starts. Ollama writes fields in alphabetical order, so
+## "dialogue" comes first.
+static func partial_dialogue(raw: String) -> String:
+	var key := raw.find("\"dialogue\"")
+	if key == -1:
+		return ""
+	var colon := raw.find(":", key + 10)
+	var start := raw.find("\"", colon + 1) if colon != -1 else -1
+	if start == -1:
+		return ""
+	var text := ""
+	var i := start + 1
+	while i < raw.length():
+		var ch := raw[i]
+		if ch == "\"":
+			break
+		if ch != "\\":
+			text += ch
+			i += 1
+			continue
+		if i + 1 >= raw.length():
+			break  # the escape's second half hasn't arrived yet
+		var next := raw[i + 1]
+		if next == "u":
+			if i + 6 > raw.length():
+				break
+			text += char(raw.substr(i + 2, 4).hex_to_int())
+			i += 6
+			continue
+		text += {"n": "\n", "t": " ", "r": "", "b": "", "f": ""}.get(next, next)
+		i += 2
+	return text.replace("*", "").replace("\n", " ").strip_edges()
 
 
 ## Strips markdown asterisks, line breaks, and wrapping quotes from spoken text.

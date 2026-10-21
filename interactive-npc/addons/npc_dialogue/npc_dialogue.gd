@@ -18,6 +18,11 @@ signal request_failed(npc_id: StringName, error: String)
 ## Emitted after every turn with the prompt that was sent (see PromptBuilder.build)
 ## and the result. The debug overlay listens to this.
 signal turn_finished(npc_id: StringName, prompt: Dictionary, result: Dictionary)
+## Emitted as a streamed reply comes in, with the NPC's words so far (only words
+## that already passed the quick checks). "" means take back what was shown: the
+## reply failed a check and is being asked again. The final words, which may
+## differ (a fallback line, say), come from talk() and reply_received.
+signal reply_partial(npc_id: StringName, text: String)
 ## Emitted when the game marks a quest or key story event complete.
 signal quest_completed(quest_id: String)
 ## Emitted when an NPC forms a memory, from a finished conversation or remember().
@@ -31,15 +36,20 @@ signal state_loaded
 enum Status { CONNECTING, READY, ERROR }
 
 const OllamaProvider := preload("res://addons/npc_dialogue/providers/ollama_provider.gd")
+const LlamaCppProvider := preload("res://addons/npc_dialogue/providers/llama_cpp_provider.gd")
 const PromptBuilder := preload("res://addons/npc_dialogue/prompt_builder.gd")
 const ResponseParser := preload("res://addons/npc_dialogue/response_parser.gd")
 const LoreDB := preload("res://addons/npc_dialogue/lore_db.gd")
 const MemoryStore := preload("res://addons/npc_dialogue/memory_store.gd")
 const ActionRegistry := preload("res://addons/npc_dialogue/action_registry.gd")
+const Validator := preload("res://addons/npc_dialogue/validator.gd")
 
 ## Project settings and their defaults. Edit them in Project > Project Settings
 ## (turn on "Advanced Settings") under "Npc Dialogue".
 const SETTINGS := {
+	# "ollama" (needs Ollama installed), "llama_cpp" (the server bundled in bin/llama),
+	# or "auto": llama_cpp in an exported game, Ollama when run from the editor.
+	"npc_dialogue/backend": "ollama",
 	"npc_dialogue/ollama/endpoint": "http://127.0.0.1:11434",
 	"npc_dialogue/ollama/model": "qwen3:4b-instruct",
 	"npc_dialogue/ollama/keep_alive": "30m",
@@ -48,10 +58,14 @@ const SETTINGS := {
 	"npc_dialogue/generation/num_ctx": 4096,
 	# Room for about 80 tokens of dialogue plus the JSON around it.
 	"npc_dialogue/generation/num_predict": 120,
+	# Stream replies so the first words show while the rest is still being written.
+	"npc_dialogue/generation/stream": true,
 	"npc_dialogue/conversation/history_turns": 6,
 	# A conversation with no new messages for this long ends, and the NPC forms a memory. 0 = never.
 	"npc_dialogue/conversation/idle_timeout_sec": 120.0,
 	"npc_dialogue/world/summary_path": "res://data/world.txt",
+	# Where the editor's NPC Test Chat dock looks for character sheets.
+	"npc_dialogue/characters/dir": "res://data/characters",
 	"npc_dialogue/lore/dir": "res://data/lore",
 	"npc_dialogue/lore/embed_model": "nomic-embed-text",
 	# nomic-embed-text expects these task prefixes; other models may want none.
@@ -64,12 +78,30 @@ const SETTINGS := {
 	"npc_dialogue/memory/top_k": 3,
 	"npc_dialogue/memory/max_per_npc": 50,
 	"npc_dialogue/memory/recency_decay": 0.9,
+	# The bundled llama.cpp backend. Models download on first use and must match
+	# their SHA-256. Check each model's license before shipping it.
+	"npc_dialogue/llama_cpp/server_dir": "res://bin/llama",
+	"npc_dialogue/llama_cpp/models_dir": "user://npc_dialogue/models",
+	"npc_dialogue/llama_cpp/model_url": "https://huggingface.co/unsloth/Qwen3-4B-Instruct-2507-GGUF/resolve/main/Qwen3-4B-Instruct-2507-Q4_K_M.gguf",
+	"npc_dialogue/llama_cpp/model_sha256": "3605803b982cb64aead44f6c1b2ae36e3acdb41d8e46c8a94c6533bc4c67e597",
+	# Leave the url empty to skip embeddings (lore then matches names only).
+	"npc_dialogue/llama_cpp/embed_model_url": "https://huggingface.co/nomic-ai/nomic-embed-text-v1.5-GGUF/resolve/main/nomic-embed-text-v1.5.Q8_0.gguf",
+	"npc_dialogue/llama_cpp/embed_model_sha256": "3e24342164b3d94991ba9692fdc0dd08e3fd7362e0aacc396a9a5c54a544c3b7",
+	"npc_dialogue/llama_cpp/gpu_layers": 99,
+	"npc_dialogue/llama_cpp/startup_timeout_sec": 180.0,
+	# Check every reply before the player sees it (see validator.gd).
+	"npc_dialogue/guardrails/enabled": true,
+	"npc_dialogue/guardrails/max_reply_chars": 300,
+	# A second model call that checks each reply against the lore it was given.
+	# Off by default: it roughly doubles reply time.
+	"npc_dialogue/guardrails/fact_check": false,
 }
 const EMBEDDING_CACHE_PATH := "user://npc_dialogue/embedding_cache.json"
 const SAVE_VERSION := 1
 ## Context-window tokens held back as a safety margin, since token counts are estimates.
 const RESERVED_TOKENS := 64
-## One try plus one retry when the reply doesn't parse; then a fallback line.
+## One try plus one retry when the reply doesn't parse or fails a check; then a
+## fallback line.
 const MAX_ATTEMPTS := 2
 ## Longest transcript kept for a conversation's memory summary, in messages.
 const MAX_TRANSCRIPT := 40
@@ -95,6 +127,9 @@ var actions := ActionRegistry.new()
 ## for the prompt's RIGHT NOW section: time of day, what this NPC has, tasks it can
 ## give. Values can be text or lists. Skipped when talk() is given a game_state.
 var context_provider: Callable
+## Checks replies before the player sees them. Tune it here, e.g.
+## validator.disabled_checks = ["unknown_name"].
+var validator := Validator.new()
 
 var _history := {}  # npc_id -> Array of {role, content}, the last few turns
 var _conversations := {}  # npc_id -> {character, transcript, last_activity_ms}
@@ -114,6 +149,7 @@ class Request:
 	var player_text: String
 	var context: Dictionary
 	var transcript: Array
+	var started_ms := Time.get_ticks_msec()
 	var done := false
 	var result: Dictionary
 
@@ -132,7 +168,8 @@ func _ready() -> void:
 	lore.query_timeout_sec = setting("npc_dialogue/lore/query_timeout_sec")
 	lore.cache_path = embedding_cache_path
 	var lore_dir: String = setting("npc_dialogue/lore/dir")
-	if not lore_dir.is_empty():
+	# Lore is optional: a missing default folder is fine, a missing custom one is a mistake.
+	if not lore_dir.is_empty() and (DirAccess.dir_exists_absolute(lore_dir) or lore_dir != SETTINGS["npc_dialogue/lore/dir"]):
 		for problem in lore.load_dir(lore_dir):
 			push_warning(problem)
 
@@ -141,14 +178,16 @@ func _ready() -> void:
 	memory.recency_decay = setting("npc_dialogue/memory/recency_decay")
 	memory.embed_model = lore.embed_model
 	memory.document_prefix = lore.document_prefix
+	validator.max_reply_chars = setting("npc_dialogue/guardrails/max_reply_chars")
 
 	if provider == null:
-		var ollama := OllamaProvider.new()
-		ollama.endpoint = setting("npc_dialogue/ollama/endpoint")
-		ollama.model = setting("npc_dialogue/ollama/model")
-		ollama.keep_alive = setting("npc_dialogue/ollama/keep_alive")
-		ollama.timeout_sec = setting("npc_dialogue/ollama/timeout_sec")
-		provider = ollama
+		provider = make_provider(backend())
+	if provider is LlamaCppProvider and not provider.embed_model.url.is_empty():
+		# Different files give different vectors, so they're cached separately.
+		lore.embed_model = provider.embed_model.url.get_file()
+		memory.embed_model = lore.embed_model
+	if provider.has_signal("progress"):
+		provider.progress.connect(func(message): _set_status(Status.CONNECTING, message))
 	add_child(provider)
 	# Check the backend and load the model now, so the first reply isn't slow.
 	_pump()
@@ -165,9 +204,12 @@ func _process(delta: float) -> void:
 ## `context` is passed to PromptBuilder.build (trust, game_state, lore, memories);
 ## lore and memories are retrieved automatically unless the context provides them.
 ## Returns {ok, error, text, emotion, relationship_delta, action, rejected_actions,
-## fallback, attempts, raw_replies, stats}. `action` is the {name, args} the NPC
-## took (already performed), or null. `fallback` is true when no usable reply came
-## back and `text` is one of the character's fallback lines instead.
+## rejected_replies, fallback, fallback_reason, attempts, raw_replies, stats}.
+## `action` is the {name, args} the NPC took (already performed), or null.
+## `fallback` is true when no usable reply came back and `text` is one of the
+## character's fallback lines instead; `fallback_reason` is "parse", "validation",
+## or "action". `rejected_replies` lists replies the validator turned down:
+## [{attempt, text, problems}].
 ## Saying goodbye ("bye", "farewell", ...) ends the conversation after the reply.
 ## Also emits reply_received or request_failed.
 func talk(character: NPCCharacter, player_text: String, context := {}) -> Dictionary:
@@ -339,6 +381,37 @@ func setting(key: String) -> Variant:
 	return ProjectSettings.get_setting(key, SETTINGS[key])
 
 
+## The backend the settings ask for: "ollama" or "llama_cpp" ("auto" resolved).
+func backend() -> String:
+	var chosen: String = setting("npc_dialogue/backend")
+	if chosen == "auto":
+		return "ollama" if OS.has_feature("editor") else "llama_cpp"
+	return chosen
+
+
+## A model backend configured from the project settings.
+func make_provider(backend_id: String) -> Node:
+	if backend_id == "llama_cpp":
+		var llama := LlamaCppProvider.new()
+		llama.server_dir = setting("npc_dialogue/llama_cpp/server_dir")
+		llama.models_dir = setting("npc_dialogue/llama_cpp/models_dir")
+		llama.chat_model = {"url": setting("npc_dialogue/llama_cpp/model_url"), "sha256": setting("npc_dialogue/llama_cpp/model_sha256")}
+		llama.embed_model = {"url": setting("npc_dialogue/llama_cpp/embed_model_url"), "sha256": setting("npc_dialogue/llama_cpp/embed_model_sha256")}
+		llama.context_size = setting("npc_dialogue/generation/num_ctx")
+		llama.gpu_layers = setting("npc_dialogue/llama_cpp/gpu_layers")
+		llama.startup_timeout_sec = setting("npc_dialogue/llama_cpp/startup_timeout_sec")
+		llama.timeout_sec = setting("npc_dialogue/ollama/timeout_sec")
+		return llama
+	if backend_id != "ollama":
+		push_warning("Unknown npc_dialogue/backend \"%s\"; using Ollama." % backend_id)
+	var ollama := OllamaProvider.new()
+	ollama.endpoint = setting("npc_dialogue/ollama/endpoint")
+	ollama.model = setting("npc_dialogue/ollama/model")
+	ollama.keep_alive = setting("npc_dialogue/ollama/keep_alive")
+	ollama.timeout_sec = setting("npc_dialogue/ollama/timeout_sec")
+	return ollama
+
+
 func _enqueue(req: Request) -> Dictionary:
 	_queue.append(req)
 	_pump()
@@ -369,7 +442,7 @@ func _pump() -> void:
 
 
 func _connect_backend() -> void:
-	_set_status(Status.CONNECTING, "Connecting to Ollama...")
+	_set_status(Status.CONNECTING, "Connecting to %s..." % str(provider.get("backend_name") if provider.get("backend_name") != null else "the model"))
 	var res: Dictionary = await provider.health_check()
 	if res.ok:
 		_set_status(Status.CONNECTING, "Loading model...")
@@ -424,6 +497,11 @@ func _run(req: Request) -> void:
 			context.memories = memory_search.map(func(m): return m.text)
 
 	var budget: int = setting("npc_dialogue/generation/num_ctx") - setting("npc_dialogue/generation/num_predict") - RESERVED_TOKENS
+	var check_context := _check_context(req.character, PromptBuilder.clean_player_text(req.player_text), context, history)
+	if setting("npc_dialogue/guardrails/enabled") and not context.has("unheard_of"):
+		# Tell the NPC outright which of the player's names it has never heard of,
+		# so it says so instead of guessing (a made-up distance to a made-up town).
+		context.unheard_of = validator.unheard_of(check_context.player_text, check_context.known_words)
 	var prompt := PromptBuilder.build(req.character, history, req.player_text, context, budget)
 	prompt.lore_search = lore_search
 	prompt.memory_search = memory_search
@@ -434,39 +512,85 @@ func _run(req: Request) -> void:
 		"num_predict": setting("npc_dialogue/generation/num_predict"),
 	}
 
-	# Ask for a structured reply. If it doesn't parse, or proposes an action the game
-	# says can't happen, ask again once (telling the NPC why); then use a fallback.
-	# Backend errors (offline, timeout, cancelled) aren't retried.
+	# Ask for a structured reply. If it doesn't parse, fails a guardrail check, or
+	# proposes an action the game says can't happen, ask again once (telling the
+	# NPC why); then use a fallback. Backend errors (offline, timeout, cancelled)
+	# aren't retried. Actions only run once the words pass every check.
 	var messages: Array = prompt.messages
 	var res: Dictionary
 	var reply: Dictionary
 	var raw_replies: Array[String] = []
 	var rejected_actions: Array[Dictionary] = []
+	var rejected_replies: Array[Dictionary] = []
+	var fallback_reason := ""
+	var streaming: bool = setting("npc_dialogue/generation/stream")
+	# shown: words the player can see; rejected: words a quick check stopped.
+	var stream := {"shown": "", "rejected": "", "problems": [], "first_words_ms": -1}
 	for attempt in MAX_ATTEMPTS:
-		res = await provider.chat(messages, options, schema)
+		if streaming:
+			if attempt > 0 and not stream.shown.is_empty():
+				reply_partial.emit(npc_id, "")
+			stream.shown = ""
+			stream.rejected = ""
+			stream.problems = []
+			res = await provider.chat_stream(messages, options, schema,
+				func(raw: String) -> bool: return _on_partial(req, raw, check_context, stream))
+		else:
+			res = await provider.chat(messages, options, schema)
 		if not res.ok:
 			break
 		raw_replies.append(res.text)
-		reply = ResponseParser.parse(res.text)
-		if reply.ok and reply.action != null:
-			var problem := actions.problem_with(req.character, reply.action)
-			if not problem.is_empty():
-				rejected_actions.append({"action": reply.action, "reason": problem})
-				messages = prompt.messages + [
-					{"role": "assistant", "content": res.text},
-					{"role": "system", "content": "That can't happen: %s. Answer the traveler again without promising it." % problem},
-				]
-				reply = {"ok": false, "error": "action not possible: " + problem}
+		var problems: Array[Dictionary] = []
+		if res.get("stopped", false) and not stream.problems.is_empty():
+			# Stopped mid-stream by a quick check: no need to hear the rest.
+			problems.assign(stream.problems)
+			reply = {"ok": true, "dialogue": stream.rejected, "emotion": "neutral", "relationship_delta": 0, "action": null}
+		else:
+			reply = ResponseParser.parse(res.text)
+			if not reply.ok:
+				fallback_reason = "parse"
 				continue
-		if reply.ok:
+			problems = await _check_reply(req.character, reply.dialogue, check_context)
+		if not problems.is_empty():
+			rejected_replies.append({"attempt": attempt + 1, "text": reply.dialogue, "problems": problems})
+			if attempt == MAX_ATTEMPTS - 1 and Validator.only_soft(problems):
+				# Safe to show: in voice, just long or close to an example line.
+				reply.dialogue = Validator.trim_to(reply.dialogue, validator.max_reply_chars)
+				problems = []
+		var action_problem := ""
+		if reply.action != null:
+			action_problem = actions.problem_with(req.character, reply.action)
+			if not action_problem.is_empty():
+				rejected_actions.append({"action": reply.action, "reason": action_problem})
+		if problems.is_empty() and action_problem.is_empty():
 			break
+		var note := ""
+		if not problems.is_empty():
+			fallback_reason = "validation"
+			note = "That reply can't be used: %s. " % "; ".join(problems.map(func(p): return p.feedback))
+		if not action_problem.is_empty():
+			fallback_reason = "action" if problems.is_empty() else fallback_reason
+			note += "That can't happen: %s. " % action_problem
+		note += "Answer the traveler again" + (" without promising it." if not action_problem.is_empty() else ".")
+		# A reply that leaked a never_reveal topic isn't shown back to the model:
+		# those words must never be in the prompt. Nor is one stopped mid-stream,
+		# which is cut-off JSON.
+		var leaked := problems.any(func(p): return p.check == "never_reveal")
+		messages = prompt.messages.duplicate()
+		if not leaked and not res.get("stopped", false):
+			messages.append({"role": "assistant", "content": res.text})
+		messages.append({"role": "system", "content": note})
+		reply = {"ok": false, "error": note.strip_edges()}
 	_current = null
 
 	if res.ok:
+		res.stats["first_words_ms"] = stream.first_words_ms if stream.first_words_ms >= 0 else Time.get_ticks_msec() - req.started_ms
 		res.raw_replies = raw_replies
 		res.attempts = raw_replies.size()
 		res.fallback = not reply.ok
 		res.rejected_actions = rejected_actions
+		res.rejected_replies = rejected_replies
+		res.fallback_reason = "" if reply.ok else fallback_reason
 		res.action = null
 		if reply.ok:
 			res.text = reply.dialogue
@@ -489,6 +613,75 @@ func _run(req: Request) -> void:
 	_finish(req, res)
 	if res.ok and _farewell.search(req.player_text) != null:
 		end_conversation(req.character)
+
+
+## Handles a streamed reply as it grows: pulls out the dialogue so far, runs the
+## quick checks on its complete words, and shows those words. Returns false to
+## stop the stream when a check fails.
+func _on_partial(req: Request, raw: String, check_context: Dictionary, stream: Dictionary) -> bool:
+	var text := Validator.complete_part(ResponseParser.partial_dialogue(raw))
+	if text == stream.shown:
+		return true
+	if setting("npc_dialogue/guardrails/enabled"):
+		var problems := validator.check_partial(text, req.character, check_context)
+		if not problems.is_empty():
+			stream.problems = problems
+			stream.rejected = text
+			if not stream.shown.is_empty():
+				reply_partial.emit(req.character.id, "")
+				stream.shown = ""
+			return false
+	stream.shown = text
+	if stream.first_words_ms < 0 and not text.is_empty():
+		stream.first_words_ms = Time.get_ticks_msec() - req.started_ms
+	reply_partial.emit(req.character.id, text)
+	return true
+
+
+## What the validator needs to know about this turn: what the NPC was told and
+## what was said, so names from any of it count as known.
+func _check_context(character: NPCCharacter, player_text: String, context: Dictionary, history: Array) -> Dictionary:
+	var known_texts: Array[String] = []
+	for e in lore.allowed_entries(character, context.get("completed_quests", [])):
+		known_texts.append(e.text)
+		known_texts.append(" ".join(e.entities + e.aliases))
+	var check_context := {
+		"player_text": player_text,
+		"history": history,
+		"memories": context.get("memories", []),
+		"lore": context.get("lore", []),
+		"known_texts": known_texts,
+		"game_state": context.get("game_state", {}),
+		"world": context.get("world", ""),
+		"trust": context.get("trust", 0),
+	}
+	# Built once here, not on every check of a streaming reply.
+	check_context.known_words = validator.known_words(character, check_context)
+	return check_context
+
+
+## Runs the guardrail checks on one reply's words, plus the optional fact check
+## against the lore. Returns the problems found (see Validator.check).
+func _check_reply(character: NPCCharacter, text: String, check_context: Dictionary) -> Array[Dictionary]:
+	if not setting("npc_dialogue/guardrails/enabled"):
+		return []
+	var problems := validator.check(text, character, check_context)
+	var facts: Array = check_context.lore
+	if problems.is_empty() and not facts.is_empty() and setting("npc_dialogue/guardrails/fact_check"):
+		var res: Dictionary = await provider.chat(PromptBuilder.build_fact_check_prompt(character, text, facts), {
+			"temperature": 0.0,
+			"num_ctx": setting("npc_dialogue/generation/num_ctx"),
+			"num_predict": 80,
+		}, ResponseParser.FACT_CHECK_SCHEMA)
+		var verdict := ResponseParser.parse_fact_check(res.get("text", "")) if res.ok else {"ok": false}
+		if verdict.ok and verdict.contradicts:
+			problems.append({
+				"check": "contradicts_lore",
+				"detail": verdict.problem,
+				"feedback": "that goes against what you know (%s)" % verdict.problem,
+				"soft": false,
+			})
+	return problems
 
 
 func _summarize(req: Request) -> void:

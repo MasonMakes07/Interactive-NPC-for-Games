@@ -1,6 +1,8 @@
 extends PanelContainer
 ## Minimal chat box for talking to one NPC: a log, a status line, and a text input.
 ## Input is locked while the NPC is thinking. Press Esc to cancel a reply.
+## Replies stream in word by word below the log; the checked final line (or a
+## fallback line, if the reply failed a check) then takes their place.
 ## "Leave" ends the conversation, and the NPC forms a memory of it; typing again
 ## starts a new conversation with a fresh greeting.
 
@@ -22,6 +24,7 @@ const EMOTION_COLORS := {
 var _portrait: ColorRect
 var _emotion_label: Label
 var _log: RichTextLabel
+var _streaming: Label
 var _status: Label
 var _line: LineEdit
 var _send: Button
@@ -38,6 +41,7 @@ func _ready() -> void:
 		return
 	_build()
 	NPCDialogue.status_changed.connect(_on_status_changed)
+	NPCDialogue.reply_partial.connect(_on_reply_partial)
 	_on_status_changed(NPCDialogue.status, NPCDialogue.status_message)
 	NPCDialogue.memory_added.connect(func(npc_id, memory):
 		if npc_id == character.id:
@@ -115,6 +119,12 @@ func _build() -> void:
 	_log.custom_minimum_size = Vector2(0, 240)
 	box.add_child(_log)
 
+	_streaming = Label.new()
+	_streaming.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	_streaming.modulate = Color(0.94, 0.78, 0.45, 0.85)
+	_streaming.visible = false
+	box.add_child(_streaming)
+
 	_status = Label.new()
 	_status.modulate = Color(1, 1, 1, 0.7)
 	_status.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
@@ -156,8 +166,10 @@ func _on_submit(text: String) -> void:
 	_append("You", text, "#8ab4f8")
 	_set_thinking(true)
 
+	var started_ms := Time.get_ticks_msec()
 	var res: Dictionary = await NPCDialogue.talk(character, text, context)
 
+	_streaming.visible = false
 	_set_thinking(false)
 	if res.ok:
 		_append(character.display_name, res.text, "#f0c674")
@@ -165,7 +177,8 @@ func _on_submit(text: String) -> void:
 			_log.append_text("[color=#7fc97f](%s: %s)[/color]\n" % [character.display_name, _escape(NPCDialogue.describe_action(res.action))])
 		_set_emotion(res.emotion)
 		var note := ", fallback line" if res.fallback else (", retried" if res.attempts > 1 else "")
-		_log.append_text("[color=#888888][font_size=12](%.1f s%s)[/font_size][/color]\n" % [res.stats.total_ms / 1000.0, note])
+		_log.append_text("[color=#888888][font_size=12](first words %.1f s, done %.1f s%s)[/font_size][/color]\n" % [
+			res.stats.first_words_ms / 1000.0, (Time.get_ticks_msec() - started_ms) / 1000.0, note])
 	elif res.error == "cancelled":
 		_log.append_text("[color=#888888](%s didn't answer.)[/color]\n" % character.display_name)
 	else:
@@ -181,6 +194,14 @@ func _set_thinking(on: bool) -> void:
 	_leave.disabled = on
 	if not on:
 		_on_status_changed(NPCDialogue.status, NPCDialogue.status_message)
+
+
+## Shows the words of a reply still arriving; "" hides them (a check failed).
+func _on_reply_partial(npc_id: StringName, text: String) -> void:
+	if npc_id != character.id or not _thinking:
+		return
+	_streaming.text = "%s: %s" % [character.display_name, text]
+	_streaming.visible = not text.is_empty()
 
 
 func _on_status_changed(status: int, message: String) -> void:

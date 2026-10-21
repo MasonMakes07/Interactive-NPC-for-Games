@@ -18,6 +18,10 @@ var calls: Array[Dictionary] = []
 var embeddings_available := true
 ## Every text sent to embed(), in order.
 var embedded_texts: Array[String] = []
+## How many characters chat_stream() hands over at a time.
+var stream_chunk_chars := 8
+## How many chat calls were streamed (they're also recorded in `calls`).
+var stream_calls := 0
 
 ## Size of the mock's word-hashing vectors.
 const MOCK_EMBEDDING_SIZE := 256
@@ -56,6 +60,27 @@ func chat(messages: Array, options: Dictionary, response_format := {}) -> Dictio
 		"truncated": truncated,
 		"stats": {"total_ms": 0.0, "load_ms": 0.0, "prompt_tokens": 0, "reply_tokens": 0},
 	}
+
+
+## Streams the canned reply `stream_chunk_chars` characters at a time, so tests
+## can see partial replies and stop one early. Recorded in `calls` like chat().
+func chat_stream(messages: Array, options: Dictionary, response_format := {}, on_text := Callable()) -> Dictionary:
+	var res: Dictionary = await chat(messages, options, response_format)
+	if not res.ok:
+		return res
+	stream_calls += 1
+	res.stopped = false
+	res.stats["first_text_ms"] = 0.0
+	if not on_text.is_valid():
+		return res
+	var full: String = res.text
+	for end in range(stream_chunk_chars, full.length() + stream_chunk_chars, stream_chunk_chars):
+		var keep_going: Variant = on_text.call(full.left(end))
+		if keep_going is bool and not keep_going:
+			res.text = full.left(end)
+			res.stopped = true
+			break
+	return res
 
 
 ## A cheap stand-in for real embeddings: each word adds to one slot of the
